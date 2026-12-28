@@ -331,10 +331,13 @@ class FreeLLMClient:
         from openai import OpenAI
 
         client = OpenAI(base_url=base_url, api_key=api_key)
+        # Reasoning models (e.g. gpt-oss-20b/120b) need headroom for thinking + JSON;
+        # keep qwen models capped to respect Groq's 1000 OTPM free-tier limit.
+        max_tokens = 800 if "qwen" in model.lower() else 2048
         kwargs: dict = {
             "model": model,
             "temperature": temperature,
-            "max_tokens": 512 if json_mode else 800,
+            "max_tokens": max_tokens,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -343,5 +346,21 @@ class FreeLLMClient:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
-        resp = client.chat.completions.create(**kwargs)
-        return resp.choices[0].message.content or ""
+        try:
+            resp = client.chat.completions.create(**kwargs)
+            return resp.choices[0].message.content or ""
+        except Exception as exc:
+            err_msg = str(exc).lower()
+            if json_mode and any(
+                tok in err_msg
+                for tok in (
+                    "failed to validate json",
+                    "failed to generate json",
+                    "json_validate_failed",
+                )
+            ):
+                # Fallback: let our local parse_structured_json extract & validate JSON
+                kwargs.pop("response_format", None)
+                resp = client.chat.completions.create(**kwargs)
+                return resp.choices[0].message.content or ""
+            raise

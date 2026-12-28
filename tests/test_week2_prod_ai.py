@@ -206,3 +206,52 @@ def test_llm_client_auto_failover_on_rpd_limit(monkeypatch):
     assert attempted == ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"]
     assert client.last_provider_label == "groq:openai/gpt-oss-20b"
     assert client.last_fallback_used is True
+
+
+def test_openai_compat_recovers_from_groq_json_validate_400(monkeypatch):
+    import openai
+
+    calls: list[dict] = []
+
+    class FakeMsg:
+        content = '{"route": "sql", "reasoning": "ok", "companies": ["BBCA"], "fiscal_years": [2024]}'
+
+    class FakeChoice:
+        message = FakeMsg()
+
+    class FakeResp:
+        choices = (FakeChoice(),)
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(dict(kwargs))
+            if "response_format" in kwargs:
+                raise RuntimeError("Error code: 400 - Failed to validate JSON.")
+            return FakeResp()
+
+    class FakeChat:
+        completions = FakeCompletions()
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.chat = FakeChat()
+
+    monkeypatch.setattr(openai, "OpenAI", FakeOpenAI)
+    cfg = Settings(llm_provider="groq", groq_api_key="gsk_fake_key")
+    client = FreeLLMClient(cfg=cfg)
+    raw = client._call_openai_compat(
+        provider_name="groq",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_fake_key",
+        model="openai/gpt-oss-20b",
+        system_prompt="sys",
+        user_prompt="user",
+        temperature=0.0,
+        json_mode=True,
+    )
+    assert '"route": "sql"' in raw
+    assert len(calls) == 2
+    assert calls[0]["max_tokens"] == 2048
+    assert "response_format" in calls[0]
+    assert "response_format" not in calls[1]
+
