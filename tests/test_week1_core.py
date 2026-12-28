@@ -124,3 +124,23 @@ def test_agent_abstains_on_out_of_scope_query(test_agent):
     assert res.route_used == "abstain"
     assert res.abstained is True
     assert res.sql_query is None
+
+def test_parse_structured_json_unwraps_properties_and_fences():
+    from verifin.llm import parse_structured_json
+
+    wrapped = (
+        '```json\n{"properties": {"route": "sql", "reasoning": "Exact net income lookup", '
+        '"companies": ["BBCA"], "fiscal_years": [2024]}}\n```'
+    )
+    parsed = parse_structured_json(wrapped, RouteDecision)
+    assert parsed.route == "sql"
+    assert parsed.companies == ["BBCA"]
+    assert parsed.fiscal_years == [2024]
+
+    with_prose = (
+        'Sure! Here is the JSON:\n'
+        '{"route": "rag", "reasoning": "Risk question", "companies": ["BBRI"], "fiscal_years": [2024]}'
+    )
+    parsed2 = parse_structured_json(with_prose, RouteDecision)
+    assert parsed2.route == "rag"
+    assert parsed2.companies == ["BBRI"]
