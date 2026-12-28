@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import re
 
 from pydantic import BaseModel, Field
 
@@ -119,35 +120,21 @@ class VeriFinAgent:
             user_prompt=f"Write a DuckDB SQL query to answer: {question}",
             response_model=GeneratedSQL,
         )
-        rows = self.warehouse.execute_readonly_sql(gen.sql)
-        citations: list[Citation] = []
-        seen: set[tuple[str, int | None]] = set()
-        for row in rows:
-            page = row.get("source_page")
-            src_values: list[str] = []
-            for key, val in row.items():
-                if "source_doc" in key.lower() and val:
-                    src_values.extend(part.strip() for part in str(val).split(",") if part.strip())
-            for src in src_values:
-                page_int = int(page) if isinstance(page, (int, float)) else None
-                if (src, page_int) not in seen:
-                    seen.add((src, page_int))
-                    citations.append(
-                        Citation(
-                            source_doc=src,
-                            company=str(row.get("company", "UNKNOWN")),
-                            fiscal_year=int(row.get("fiscal_year", 0)),
-                            page_number=page_int,
-                            section="financial_table",
-                            excerpt=json.dumps(row, ensure_ascii=False),
-                        )
-                    )
+         sql_to_run = gen.sql.strip()
+         is_multi_compare = (companies and len(companies) >= 2) or bool(
+             re.search(r"\bIN\s*\([^)]*,[^)]*\)", sql_to_run, flags=re.IGNORECASE)
+         )
+         if is_multi_compare:
+             sql_to_run = re.sub(
+                 r"\s+LIMIT\s+1\s*;?\s*$", "", sql_to_run, flags=re.IGNORECASE
+             ).strip()
 
+         rows = self.warehouse.execute_readonly_sql(sql_to_run)
         # Fallback: aggregated/YoY queries may drop source_doc columns; recover provenance from DB
         if rows and not citations:
             citations = self._lookup_sql_provenance(companies=companies, fiscal_years=fiscal_years)
 
-        return gen.sql, rows, citations
+        return sql_to_run, rows, citations
 
     def run_rag_path(
         self,
