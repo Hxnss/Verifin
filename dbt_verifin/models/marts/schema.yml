@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: mart_financial_ratios
+    description: "Gold analytical mart with net profit margin and YoY growth per company/year."
+    columns:
+      - name: company
+        tests:
+          - not_null
+      - name: fiscal_year
+        tests:
+          - not_null

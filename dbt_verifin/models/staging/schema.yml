@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: stg_financial_metrics
+    description: "Silver layer: cleaned & standardized financial metrics."
+    columns:
+      - name: company
+        tests:
+          - not_null
+      - name: fiscal_year
+        tests:
+          - not_null
+      - name: metric_name
+        tests:
+          - not_null
+      - name: metric_value
+        tests:
+          - not_null
+      - name: source_doc
+        tests:
+          - not_null

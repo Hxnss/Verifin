@@ -1,0 +1,19 @@
+name: "dbt_verifin"
+version: "0.1.0"
+config-version: 2
+
+profile: "verifin_duckdb"
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  dbt_verifin:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

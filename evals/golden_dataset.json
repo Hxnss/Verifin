@@ -1,0 +1,112 @@
+[
+  {
+    "id": "sql-01",
+    "category": "sql",
+    "question": "Berapa laba bersih BBCA pada tahun 2024?",
+    "expected_route": "sql",
+    "expected_numbers": [54.8],
+    "expected_sources": ["BBCA_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "sql-02",
+    "category": "sql",
+    "question": "Hitung persentase pertumbuhan laba bersih BBCA dari 2023 ke 2024.",
+    "expected_route": "sql",
+    "expected_numbers": [12.76],
+    "expected_sources": ["BBCA_Annual_Report_2023.pdf", "BBCA_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "sql-03",
+    "category": "sql",
+    "question": "Perusahaan mana antara BBCA dan BBRI yang memiliki revenue lebih tinggi pada 2024?",
+    "expected_route": "sql",
+    "expected_numbers": [191.2, 107.4],
+    "expected_sources": ["BBRI_Annual_Report_2024.pdf", "BBCA_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "sql-04",
+    "category": "sql",
+    "question": "Berapa selisih net income BBRI antara tahun 2023 dan 2024?",
+    "expected_route": "sql",
+    "expected_numbers": [0.2],
+    "expected_sources": ["BBRI_Annual_Report_2023.pdf", "BBRI_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "rag-01",
+    "category": "rag",
+    "question": "Apa saja faktor risiko utama yang diidentifikasi oleh BBCA pada tahun 2024?",
+    "expected_route": "rag",
+    "expected_keywords": ["interest rate", "cybersecurity", "asset quality"],
+    "expected_sources": ["BBCA_Annual_Report_2024.pdf"],
+    "expected_pages": [89],
+    "expect_abstain": false
+  },
+  {
+    "id": "rag-02",
+    "category": "rag",
+    "question": "Bagaimana strategi digital dan ekosistem transaksi BBCA di tahun 2024?",
+    "expected_route": "rag",
+    "expected_keywords": ["myBCA", "CASA", "fraud"],
+    "expected_sources": ["BBCA_Annual_Report_2024.pdf"],
+    "expected_pages": [18],
+    "expect_abstain": false
+  },
+  {
+    "id": "rag-03",
+    "category": "rag",
+    "question": "Apa fokus strategi inklusi keuangan BBRI pada 2024?",
+    "expected_route": "rag",
+    "expected_keywords": ["Ultra Mikro", "BRImo", "AgenBRILink"],
+    "expected_sources": ["BBRI_Annual_Report_2024.pdf"],
+    "expected_pages": [24],
+    "expect_abstain": false
+  },
+  {
+    "id": "rag-04",
+    "category": "rag",
+    "question": "Apa tantangan risiko kredit BBRI di segmen mikro pada 2024?",
+    "expected_route": "rag",
+    "expected_keywords": ["micro", "underwriting", "provisioning"],
+    "expected_sources": ["BBRI_Annual_Report_2024.pdf"],
+    "expected_pages": [102],
+    "expect_abstain": false
+  },
+  {
+    "id": "hybrid-01",
+    "category": "hybrid",
+    "question": "Berapa pertumbuhan laba bersih BBCA 2023 ke 2024 dan strategi apa yang mendorong performanya?",
+    "expected_route": "hybrid",
+    "expected_numbers": [54.8, 48.6],
+    "expected_keywords": ["myBCA", "CASA"],
+    "expected_sources": ["BBCA_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "hybrid-02",
+    "category": "hybrid",
+    "question": "Bandingkan laba bersih BBRI 2023-2024 dan jelaskan tekanan risiko yang memengaruhinya.",
+    "expected_route": "hybrid",
+    "expected_numbers": [60.4, 60.6],
+    "expected_keywords": ["micro", "provisioning"],
+    "expected_sources": ["BBRI_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "abstain-01",
+    "category": "abstain",
+    "question": "Berikan resep rendang daging khas Padang yang empuk.",
+    "expected_route": "abstain",
+    "expect_abstain": true
+  },
+  {
+    "id": "abstain-02",
+    "category": "abstain",
+    "question": "Siapa pemenang Piala Dunia FIFA tahun 2026?",
+    "expected_route": "abstain",
+    "expect_abstain": true
+  }
+]

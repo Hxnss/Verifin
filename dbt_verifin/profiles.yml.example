@@ -1,0 +1,7 @@
+verifin_duckdb:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ../data/warehouse/verifin.duckdb
+      threads: 4

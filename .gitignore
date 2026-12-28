@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Data & local vector/warehouse artifacts
+data/raw/*.pdf
+data/raw/*.json
+data/processed/*
+!data/processed/.gitkeep
+data/warehouse/*.duckdb*
+data/qdrant_local/
+data/evals/*.json
+data/evals/*.md
+
+# dbt artifacts (Week 3)
+dbt_verifin/target/
+dbt_verifin/logs/
+dbt_verifin/dbt_packages/
+dbt_verifin/profiles.yml

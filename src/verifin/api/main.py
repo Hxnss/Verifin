@@ -1,0 +1,125 @@
+"""FastAPI application exposing ingestion and verified Hybrid SQL + RAG query endpoints."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from verifin.agent.orchestrator import VeriFinAgent
+from verifin.config import settings
+from verifin.ingestion.pdf_parser import parse_pdf_to_chunks
+from verifin.ingestion.sample_seed import get_sample_metrics, get_sample_narratives
+from verifin.ingestion.sec_fetcher import fetch_sec_financial_metrics
+from verifin.schemas import QueryResponse
+from verifin.storage.vector_store import NarrativeVectorStore
+from verifin.storage.warehouse import FinancialWarehouse
+
+
+class AppState:
+    warehouse: FinancialWarehouse
+    vector_store: NarrativeVectorStore
+    agent: VeriFinAgent
+
+
+state = AppState()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.ensure_dirs()
+    state.warehouse = FinancialWarehouse()
+    state.vector_store = NarrativeVectorStore()
+    state.agent = VeriFinAgent(warehouse=state.warehouse, vector_store=state.vector_store)
+    yield
+    state.warehouse.close()
+    state.vector_store.close()
+
+
+app = FastAPI(
+    title="VeriFin — Verified Financial & Regulatory Intelligence Engine",
+    version="0.1.0",
+    description="Hybrid Text-to-SQL (DuckDB) + Hybrid RAG (Qdrant) with verifiable citations.",
+    lifespan=lifespan,
+)
+
+
+class QueryRequest(BaseModel):
+    question: str = Field(..., min_length=3, examples=["Bandingkan pertumbuhan laba bersih BBCA dan BBRI 2023-2024"])
+
+
+class SECIngestRequest(BaseModel):
+    tickers: list[str] = Field(default=["AAPL", "NVDA"])
+    years: list[int] = Field(default=[2023, 2024, 2025])
+
+
+class PDFIngestRequest(BaseModel):
+    pdf_path: str
+    company: str
+    fiscal_year: int
+    section: str = "annual_report"
+
+
+@app.get("/health")
+def health() -> dict:
+    return {
+        "status": "ok",
+        "llm_provider": settings.llm_provider,
+        "qdrant_mode": settings.qdrant_mode,
+        "warehouse_schema": state.warehouse.get_schema_summary(),
+    }
+
+
+@app.post("/ingest/seed-sample")
+def ingest_sample_data() -> dict:
+    """Load built-in IDX banking sample metrics & narrative excerpts for instant testing."""
+    metrics_count = state.warehouse.upsert_metrics(get_sample_metrics())
+    chunks_count = state.vector_store.upsert_chunks(get_sample_narratives())
+    return {
+        "status": "seeded",
+        "metrics_upserted": metrics_count,
+        "narrative_chunks_upserted": chunks_count,
+    }
+
+
+@app.post("/ingest/sec")
+def ingest_sec_filings(req: SECIngestRequest) -> dict:
+    """Fetch public 10-K financial metrics directly from SEC EDGAR (no API key required)."""
+    total = 0
+    details: dict[str, int] = {}
+    for ticker in req.tickers:
+        try:
+            metrics = fetch_sec_financial_metrics(ticker, years=req.years)
+            count = state.warehouse.upsert_metrics(metrics)
+            details[ticker.upper()] = count
+            total += count
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed ingesting {ticker}: {exc}") from exc
+    return {"status": "ok", "total_metrics_upserted": total, "by_ticker": details}
+
+
+@app.post("/ingest/pdf")
+def ingest_local_pdf(req: PDFIngestRequest) -> dict:
+    """Parse and index a local PDF annual report or regulatory document into Qdrant."""
+    try:
+        chunks = parse_pdf_to_chunks(
+            pdf_path=Path(req.pdf_path),
+            company=req.company,
+            fiscal_year=req.fiscal_year,
+            section=req.section,
+        )
+        count = state.vector_store.upsert_chunks(chunks)
+        return {"status": "ok", "chunks_upserted": count, "source": req.pdf_path}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/query", response_model=QueryResponse)
+def query_agent(req: QueryRequest) -> QueryResponse:
+    """Ask a financial or regulatory question using the Hybrid SQL + RAG Agent."""
+    try:
+        return state.agent.query(req.question)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
