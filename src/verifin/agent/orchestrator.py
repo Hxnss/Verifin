@@ -63,11 +63,17 @@ class VeriFinAgent:
 
     def route_question(self, question: str) -> RouteDecision:
         schema_summary = self.warehouse.get_schema_summary()
-        user_prompt = f"Database context:\n{schema_summary}\n\nUser question: {question}"
-        return self.llm.generate_structured(
-            system_prompt=ROUTER_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            response_model=RouteDecision,
+        compare_hint = ""
+        if companies and len(companies) >= 2:
+            compare_hint = (
+                f"\nIMPORTANT: The user is comparing multiple companies ({companies}). "
+                "Return rows for ALL of these companies ordered by value DESC "
+                "(do NOT use LIMIT 1 or filter to only the maximum row)."
+            )
+        gen = self.llm.generate_structured(
+            system_prompt=f"{SQL_SYSTEM_PROMPT}\n\n{schema_summary}",
+            user_prompt=f"Write a DuckDB SQL query to answer: {question}{compare_hint}",
+            response_model=GeneratedSQL,
         )
 
     def _lookup_sql_provenance(
