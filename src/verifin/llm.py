@@ -63,11 +63,15 @@ def parse_structured_json(raw: str, response_model: type[T]) -> T:
     return response_model.model_validate(data)
 
 
-def _is_rate_limit_error(exc: Exception) -> bool:
+def _is_retryable_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     return any(
         token in msg
-        for token in ("429", "rate limit", "rate_limit", "resource_exhausted", "too many requests")
+        for token in (
+            "429", "502", "503", "504",
+            "rate limit", "rate_limit", "resource_exhausted",
+            "too many requests", "unavailable", "high demand", "overloaded",
+        )
     )
 
 
@@ -180,8 +184,8 @@ class FreeLLMClient:
                     json_mode=json_mode,
                 )
             except Exception as exc:
-                if _is_rate_limit_error(exc) and attempt < self.max_retries - 1:
-                    time.sleep(2.0 * (attempt + 1))
+                if _is_retryable_error(exc) and attempt < self.max_retries - 1:
+                    time.sleep(2.0 * (2**attempt))
                     continue
                 raise
         raise RuntimeError("Exceeded max retries calling LLM provider.")
