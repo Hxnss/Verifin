@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import statistics
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,20 +30,20 @@ def evaluate_case(agent: VeriFinAgent, case: dict) -> dict:
     try:
         res = agent.query(case["question"])
     except Exception as exc:  # noqa: BLE001
-    return {
-        "id": case["id"],
-        "category": case["category"],
-        "route_expected": case["expected_route"],
-        "route_actual": "error",
-        "route_ok": False,
-        "abstain_ok": False,
-        "nums_ok": False,
-        "citation_ok": False,
-        "passed": False,
-        "latency_ms": 0.0,
-        "provider": "error",
-        "error": str(exc),
-    }
+        return {
+            "id": case["id"],
+            "category": case["category"],
+            "route_expected": case["expected_route"],
+            "route_actual": "error",
+            "route_ok": False,
+            "abstain_ok": False,
+            "nums_ok": False,
+            "citation_ok": False,
+            "passed": False,
+            "latency_ms": 0.0,
+            "provider": "error",
+            "error": str(exc),
+        }
 
     route_ok = res.route_used == case["expected_route"]
     abstain_ok = res.abstained == case["expect_abstain"]
@@ -86,9 +87,11 @@ def main() -> None:
 
     results: list[dict] = []
     try:
-        for case in cases:
+        for idx, case in enumerate(cases):
             console.print(f"Evaluating [cyan]{case['id']}[/cyan]: {case['question']}")
             results.append(evaluate_case(agent, case))
+            if idx < len(cases) - 1:
+                time.sleep(1.0)
     finally:
         warehouse.close()
         vector_store.close()
