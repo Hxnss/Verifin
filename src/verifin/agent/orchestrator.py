@@ -32,9 +32,10 @@ SQL_SYSTEM_PROMPT = """You are a senior analytics engineer writing read-only Duc
 Use ONLY the schema provided below.
 Rules:
 1. Write ONLY a single SELECT or WITH query. Never use INSERT, UPDATE, DELETE, DROP, or PRAGMA.
-2. Always include company, fiscal_year, unit, source_doc, and source_page when selecting raw metrics so results remain traceable.
+2. Always include company, fiscal_year, unit, source_doc, and source_page (or STRING_AGG(DISTINCT source_doc, ', ') AS source_doc for aggregate/YoY queries) so results remain traceable.
 3. For YoY growth or ratios, compute them directly in SQL (e.g. ROUND((new_val - old_val) / old_val * 100.0, 2) AS yoy_growth_pct).
 4. Filter company using UPPER(company) = '...' and metric_name using LOWER(metric_name) = '...'.
+5. When comparing two or more companies or years (e.g. which company has higher revenue), return ALL compared rows ordered by value DESC — NEVER use LIMIT 1 so every compared figure is shown.
 """
 
 SYNTHESIS_SYSTEM_PROMPT = """You are VeriFin, a verified financial analyst assistant.
@@ -69,7 +70,43 @@ class VeriFinAgent:
             response_model=RouteDecision,
         )
 
-    def run_sql_path(self, question: str) -> tuple[str, list[dict], list[Citation]]:
+    def _lookup_sql_provenance(
+        self,
+        companies: list[str] | None,
+        fiscal_years: list[int] | None,
+    ) -> list[Citation]:
+        """Deterministic provenance fallback for aggregated/YoY SQL queries lacking source_doc."""
+        where_clauses: list[str] = []
+        if companies:
+            quoted = ", ".join(f"'{c.upper().replace(chr(39), '')}'" for c in companies)
+            where_clauses.append(f"UPPER(company) IN ({quoted})")
+        if fiscal_years:
+            yrs = ", ".join(str(int(y)) for y in fiscal_years)
+            where_clauses.append(f"fiscal_year IN ({yrs})")
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        rows = self.warehouse.execute_readonly_sql(
+            f"SELECT DISTINCT company, fiscal_year, source_doc, source_page "
+            f"FROM financial_metrics {where_sql} ORDER BY company, fiscal_year"
+        )
+        return [
+            Citation(
+                source_doc=str(r["source_doc"]),
+                company=str(r["company"]),
+                fiscal_year=int(r["fiscal_year"]),
+                page_number=int(r["source_page"]) if r.get("source_page") is not None else None,
+                section="financial_table",
+                excerpt=f"{r['company']} FY{r['fiscal_year']} ({r['source_doc']})",
+            )
+            for r in rows
+            if r.get("source_doc")
+        ]
+
+    def run_sql_path(
+        self,
+        question: str,
+        companies: list[str] | None = None,
+        fiscal_years: list[int] | None = None,
+    ) -> tuple[str, list[dict], list[Citation]]:
         schema_summary = self.warehouse.get_schema_summary()
         gen = self.llm.generate_structured(
             system_prompt=f"{SQL_SYSTEM_PROMPT}\n\n{schema_summary}",
@@ -80,20 +117,30 @@ class VeriFinAgent:
         citations: list[Citation] = []
         seen: set[tuple[str, int | None]] = set()
         for row in rows:
-            src = row.get("source_doc")
             page = row.get("source_page")
-            if src and (src, page) not in seen:
-                seen.add((src, page))
-                citations.append(
-                    Citation(
-                        source_doc=str(src),
-                        company=str(row.get("company", "UNKNOWN")),
-                        fiscal_year=int(row.get("fiscal_year", 0)),
-                        page_number=int(page) if page is not None else None,
-                        section="financial_table",
-                        excerpt=json.dumps(row, ensure_ascii=False),
+            src_values: list[str] = []
+            for key, val in row.items():
+                if "source_doc" in key.lower() and val:
+                    src_values.extend(part.strip() for part in str(val).split(",") if part.strip())
+            for src in src_values:
+                page_int = int(page) if isinstance(page, (int, float)) else None
+                if (src, page_int) not in seen:
+                    seen.add((src, page_int))
+                    citations.append(
+                        Citation(
+                            source_doc=src,
+                            company=str(row.get("company", "UNKNOWN")),
+                            fiscal_year=int(row.get("fiscal_year", 0)),
+                            page_number=page_int,
+                            section="financial_table",
+                            excerpt=json.dumps(row, ensure_ascii=False),
+                        )
                     )
-                )
+
+        # Fallback: aggregated/YoY queries may drop source_doc columns; recover provenance from DB
+        if rows and not citations:
+            citations = self._lookup_sql_provenance(companies=companies, fiscal_years=fiscal_years)
+
         return gen.sql, rows, citations
 
     def run_rag_path(
@@ -152,7 +199,11 @@ class VeriFinAgent:
         citations: list[Citation] = []
 
         if decision.route in ("sql", "hybrid"):
-            sql_query, sql_rows, sql_cits = self.run_sql_path(question)
+            sql_query, sql_rows, sql_cits = self.run_sql_path(
+                question,
+                companies=decision.companies,
+                fiscal_years=decision.fiscal_years,
+            )
             citations.extend(sql_cits)
 
         if decision.route in ("rag", "hybrid"):
@@ -183,9 +234,15 @@ class VeriFinAgent:
 
         evidence_parts = [f"User Question: {question}", f"Route Selected: {decision.route}"]
         if sql_rows is not None:
+            sql_sources_text = "\n".join(
+                f"- [{c.source_doc}, p. {c.page_number}] ({c.company} FY{c.fiscal_year})"
+                for c in citations
+                if c.section == "financial_table"
+            )
             evidence_parts.append(
                 f"SQL Executed:\n{sql_query}\n\nSQL Results (Verified Exact Numbers):\n"
-                f"{json.dumps(sql_rows, indent=2, ensure_ascii=False)}"
+                f"{json.dumps(sql_rows, indent=2, ensure_ascii=False)}\n\n"
+                f"Verified SQL Sources:\n{sql_sources_text}"
             )
         if rag_hits:
             formatted_hits = "\n\n".join(
