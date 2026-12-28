@@ -26,7 +26,23 @@ console = Console()
 
 def evaluate_case(agent: VeriFinAgent, case: dict) -> dict:
     """Run a single golden test case and compute deterministic accuracy checks."""
-    res = agent.query(case["question"])
+    try:
+        res = agent.query(case["question"])
+    except Exception as exc:  # noqa: BLE001
+    return {
+        "id": case["id"],
+        "category": case["category"],
+        "route_expected": case["expected_route"],
+        "route_actual": "error",
+        "route_ok": False,
+        "abstain_ok": False,
+        "nums_ok": False,
+        "citation_ok": False,
+        "passed": False,
+        "latency_ms": 0.0,
+        "provider": "error",
+        "error": str(exc),
+    }
 
     route_ok = res.route_used == case["expected_route"]
     abstain_ok = res.abstained == case["expect_abstain"]
