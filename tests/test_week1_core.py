@@ -125,6 +125,7 @@ def test_agent_abstains_on_out_of_scope_query(test_agent):
     assert res.abstained is True
     assert res.sql_query is None
 
+
 def test_parse_structured_json_unwraps_properties_and_fences():
     from verifin.llm import parse_structured_json
 
@@ -144,3 +145,4 @@ def test_parse_structured_json_unwraps_properties_and_fences():
     parsed2 = parse_structured_json(with_prose, RouteDecision)
     assert parsed2.route == "rag"
     assert parsed2.companies == ["BBRI"]
+

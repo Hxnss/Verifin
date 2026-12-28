@@ -1,4 +1,4 @@
-"""Hybrid SQL + RAG Agent with deterministic calculations, citations, and abstention guardrail."""
+"""Hybrid SQL + RAG Agent with semantic cache, model routing, self-healing SQL & citations."""
 
 from __future__ import annotations
 
@@ -6,8 +6,12 @@ import json
 import re
 import time
 
+import duckdb
 from pydantic import BaseModel, Field
 
+from verifin.cache.router import TaskTier
+from verifin.cache.semantic_cache import SemanticCache
+from verifin.config import Settings, settings
 from verifin.llm import FreeLLMClient
 from verifin.schemas import Citation, QueryResponse, RouteDecision
 from verifin.storage.vector_store import NarrativeVectorStore
@@ -33,10 +37,10 @@ SQL_SYSTEM_PROMPT = """You are a senior analytics engineer writing read-only Duc
 Use ONLY the schema provided below.
 Rules:
 1. Write ONLY a single SELECT or WITH query. Never use INSERT, UPDATE, DELETE, DROP, or PRAGMA.
-2. Always include company, fiscal_year, unit, source_doc, and source_page (or STRING_AGG(DISTINCT source_doc, ', ') AS source_doc for aggregate/YoY queries) so results remain traceable.
-3. For YoY growth or ratios, compute them directly in SQL (e.g. ROUND((new_val - old_val) / old_val * 100.0, 2) AS yoy_growth_pct).
+2. Include company, fiscal_year, metric_name, value, unit, source_doc, and source_page when selecting raw rows. For self-join YoY/difference queries, select source_doc_prev/source_doc_curr (do NOT mix aggregate functions like STRING_AGG with ungrouped columns).
+3. For YoY growth, ratios, or differences, compute them directly in SQL AND include the underlying old_val and new_val columns in SELECT (e.g. old_val, new_val, ROUND((new_val - old_val) / old_val * 100.0, 2) AS yoy_growth_pct).
 4. Filter company using UPPER(company) = '...' and metric_name using LOWER(metric_name) = '...'.
-5. When comparing two or more companies or years (e.g. which company has higher revenue), return ALL compared rows ordered by value DESC — NEVER use LIMIT 1 so every compared figure is shown.
+5. When comparing two or more companies or years (e.g. which company has higher revenue), return ALL compared rows with their value column ordered by value DESC — NEVER use LIMIT 1 so every compared figure is shown.
 """
 
 SYNTHESIS_SYSTEM_PROMPT = """You are VeriFin, a verified financial analyst assistant.
@@ -50,25 +54,86 @@ Rules:
 
 
 class VeriFinAgent:
-    """Compound AI Agent combining Safe Text-to-SQL (DuckDB) + Hybrid RAG (Qdrant)."""
+    """Compound AI Agent combining Semantic Cache + Model Routing + Safe SQL + Hybrid RAG."""
 
     def __init__(
         self,
         warehouse: FinancialWarehouse,
         vector_store: NarrativeVectorStore,
         llm: FreeLLMClient | None = None,
+        cache: SemanticCache | None = None,
+        cfg: Settings | None = None,
     ) -> None:
+        self.cfg = cfg or settings
         self.warehouse = warehouse
         self.vector_store = vector_store
-        self.llm = llm or FreeLLMClient()
+        self.llm = llm or FreeLLMClient(cfg=self.cfg)
+        self.cache: SemanticCache | None = cache
+        if self.cache is None and self.cfg.enable_semantic_cache:
+            self.cache = SemanticCache(vector_store=self.vector_store, cfg=self.cfg)
+
+    def _call_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[BaseModel],
+        tier: TaskTier = "fast",
+    ):
+        """Invoke generate_structured with tier when supported (keeps mock LLMs compatible)."""
+        try:
+            return self.llm.generate_structured(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                response_model=response_model,
+                tier=tier,
+            )
+        except TypeError:
+            return self.llm.generate_structured(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                response_model=response_model,
+            )
+
+    def _call_generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.0,
+        tier: TaskTier = "fast",
+    ) -> str:
+        """Invoke generate with tier when supported (keeps mock LLMs compatible)."""
+        try:
+            return self.llm.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                tier=tier,
+            )
+        except TypeError:
+            return self.llm.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+            )
+
+    def _current_provider_meta(self, requested_tier: TaskTier) -> tuple[str, str, bool]:
+        provider = getattr(
+            self.llm,
+            "last_provider_label",
+            f"{self.llm.provider}:{self.llm.model_name}",
+        )
+        tier = getattr(self.llm, "last_tier", requested_tier)
+        fallback = bool(getattr(self.llm, "last_fallback_used", False))
+        return provider, tier, fallback
 
     def route_question(self, question: str) -> RouteDecision:
         schema_summary = self.warehouse.get_schema_summary()
         user_prompt = f"Database context:\n{schema_summary}\n\nUser question: {question}"
-        return self.llm.generate_structured(
+        return self._call_structured(
             system_prompt=ROUTER_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             response_model=RouteDecision,
+            tier="fast",
         )
 
     def _lookup_sql_provenance(
@@ -113,24 +178,45 @@ class VeriFinAgent:
         if companies and len(companies) >= 2:
             compare_hint = (
                 f"\nIMPORTANT: The user is comparing multiple companies ({companies}). "
-                "Return rows for ALL of these companies ordered by value DESC "
-                "(do NOT use LIMIT 1 or filter to only the maximum row)."
+                "Return rows for ALL of these companies with their value column ordered by "
+                "value DESC (do NOT use LIMIT 1 or filter to only the maximum row)."
             )
-        gen = self.llm.generate_structured(
-            system_prompt=f"{SQL_SYSTEM_PROMPT}\n\n{schema_summary}",
-            user_prompt=f"Write a DuckDB SQL query to answer: {question}{compare_hint}",
-            response_model=GeneratedSQL,
-        )
-        sql_to_run = gen.sql.strip()
-        is_multi_compare = (companies and len(companies) >= 2) or bool(
-            re.search(r"\bIN\s*\([^)]*,[^)]*\)", sql_to_run, flags=re.IGNORECASE)
-        )
-        if is_multi_compare:
-            sql_to_run = re.sub(
-                r"\s+LIMIT\s+1\s*;?\s*$", "", sql_to_run, flags=re.IGNORECASE
-            ).strip()
 
-        rows = self.warehouse.execute_readonly_sql(sql_to_run)
+        sql_prompt = f"Write a DuckDB SQL query to answer: {question}{compare_hint}"
+        sql_to_run = ""
+        rows: list[dict] = []
+
+        for attempt in range(2):
+            # Cascading escalation: attempt 0 uses fast tier; attempt 1 escalates to strong tier
+            sql_tier: TaskTier = "fast" if attempt == 0 else "strong"
+            gen = self._call_structured(
+                system_prompt=f"{SQL_SYSTEM_PROMPT}\n\n{schema_summary}",
+                user_prompt=sql_prompt,
+                response_model=GeneratedSQL,
+                tier=sql_tier,
+            )
+            sql_to_run = gen.sql.strip()
+            is_multi_compare = (companies and len(companies) >= 2) or bool(
+                re.search(r"\bIN\s*\([^)]*,[^)]*\)", sql_to_run, flags=re.IGNORECASE)
+            )
+            if is_multi_compare:
+                sql_to_run = re.sub(
+                    r"\s+LIMIT\s+1\s*;?\s*$", "", sql_to_run, flags=re.IGNORECASE
+                ).strip()
+
+            try:
+                rows = self.warehouse.execute_readonly_sql(sql_to_run)
+                break
+            except duckdb.Error as exc:
+                if attempt == 1:
+                    raise
+                sql_prompt = (
+                    f"Your previous DuckDB SQL query failed with error:\n{exc}\n\n"
+                    f"Failed SQL:\n{sql_to_run}\n\n"
+                    f"Rewrite a valid read-only DuckDB SELECT/WITH query to answer: "
+                    f"{question}{compare_hint}"
+                )
+
         citations: list[Citation] = []
         seen: set[tuple[str, int | None]] = set()
         for row in rows:
@@ -190,14 +276,20 @@ class VeriFinAgent:
         ]
         return hits, citations
 
-    def query(self, question: str) -> QueryResponse:
-        """Execute end-to-end routed Hybrid SQL + RAG pipeline with citations & latency tracking."""
+    def query(self, question: str, use_cache: bool = True) -> QueryResponse:
+        """Execute end-to-end cached + routed Hybrid SQL & RAG pipeline with citations."""
+        if use_cache and self.cache is not None:
+            cached = self.cache.lookup(question)
+            if cached is not None:
+                return cached
+
         start = time.perf_counter()
         decision = self.route_question(question)
 
         if decision.route == "abstain":
             latency = (time.perf_counter() - start) * 1000.0
-            return QueryResponse(
+            provider, tier, fallback = self._current_provider_meta("fast")
+            response = QueryResponse(
                 question=question,
                 route_used="abstain",
                 answer=(
@@ -206,9 +298,14 @@ class VeriFinAgent:
                     "mencegah halusinasi."
                 ),
                 abstained=True,
-                provider=f"{self.llm.provider}:{self.llm.model_name}",
+                provider=provider,
+                model_tier=tier,
+                fallback_used=fallback,
                 latency_ms=round(latency, 2),
             )
+            if use_cache and self.cache is not None:
+                self.cache.store(question, response)
+            return response
 
         sql_query: str | None = None
         sql_rows: list[dict] | None = None
@@ -234,6 +331,7 @@ class VeriFinAgent:
         # Abstention guardrail if both tools returned no evidence
         if not sql_rows and not rag_hits:
             latency = (time.perf_counter() - start) * 1000.0
+            provider, tier, fallback = self._current_provider_meta("fast")
             return QueryResponse(
                 question=question,
                 route_used=decision.route,
@@ -245,7 +343,9 @@ class VeriFinAgent:
                 sql_result=sql_rows,
                 citations=[],
                 abstained=True,
-                provider=f"{self.llm.provider}:{self.llm.model_name}",
+                provider=provider,
+                model_tier=tier,
+                fallback_used=fallback,
                 latency_ms=round(latency, 2),
             )
 
@@ -269,13 +369,17 @@ class VeriFinAgent:
             )
             evidence_parts.append(f"Narrative Excerpts:\n{formatted_hits}")
 
-        answer = self.llm.generate(
+        # Cost-aware routing: fast tier for single-path SQL/RAG, strong tier for multi-hop Hybrid
+        synth_tier: TaskTier = "strong" if decision.route == "hybrid" else "fast"
+        answer = self._call_generate(
             system_prompt=SYNTHESIS_SYSTEM_PROMPT,
             user_prompt="\n\n".join(evidence_parts),
             temperature=0.0,
+            tier=synth_tier,
         )
         latency = (time.perf_counter() - start) * 1000.0
-        return QueryResponse(
+        provider, tier, fallback = self._current_provider_meta(synth_tier)
+        response = QueryResponse(
             question=question,
             route_used=decision.route,
             answer=answer,
@@ -283,6 +387,11 @@ class VeriFinAgent:
             sql_result=sql_rows,
             citations=citations,
             abstained=False,
-            provider=f"{self.llm.provider}:{self.llm.model_name}",
+            provider=provider,
+            model_tier=tier,
+            fallback_used=fallback,
             latency_ms=round(latency, 2),
         )
+        if use_cache and self.cache is not None:
+            self.cache.store(question, response)
+        return response

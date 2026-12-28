@@ -1,4 +1,4 @@
-"""Unified LLM client supporting free-tier providers: Gemini, Groq, and local Ollama."""
+"""Unified LLM client with cost-aware model routing and automatic cross-provider failover."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from verifin.cache.router import ModelRouter, ModelTarget, TaskTier
 from verifin.config import Settings, settings
 
 T = TypeVar("T", bound=BaseModel)
@@ -63,27 +64,61 @@ def parse_structured_json(raw: str, response_model: type[T]) -> T:
     return response_model.model_validate(data)
 
 
+def _is_immediate_failover_error(exc: Exception) -> bool:
+    """Errors where retrying the same model immediately is pointless (RPD/OTPM/404)."""
+    msg = f"{type(exc).__name__} {exc}".lower()
+    return any(
+        token in msg
+        for token in (
+            "requests per day",
+            "rpd",
+            "otpm",
+            "output tokens per minute",
+            "404",
+            "does not exist",
+            "not found",
+        )
+    )
+
+
 def _is_retryable_error(exc: Exception) -> bool:
     msg = f"{type(exc).__name__} {exc}".lower()
     return any(
         token in msg
         for token in (
-            "429", "502", "503", "504",
-            "rate limit", "rate_limit", "resource_exhausted",
-            "too many requests", "unavailable", "high demand", "overloaded",
-            "disconnected", "remoteprotocolerror", "connecterror",
-            "readerror", "timeout", "timed out", "connection reset",
+            "429",
+            "502",
+            "503",
+            "504",
+            "rate limit",
+            "rate_limit",
+            "resource_exhausted",
+            "too many requests",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "disconnected",
+            "remoteprotocolerror",
+            "connecterror",
+            "readerror",
+            "timeout",
+            "timed out",
+            "connection reset",
         )
     )
 
 
 class FreeLLMClient:
-    """Thin abstraction over Gemini Free Tier, Groq Free Tier, and local Ollama."""
+    """Resilient LLM client supporting Gemini, Groq, Ollama, fast/strong routing, and failover."""
 
     def __init__(self, cfg: Settings | None = None, max_retries: int = 3) -> None:
         self.cfg = cfg or settings
         self.provider = self.cfg.llm_provider
         self.max_retries = max_retries
+        self.router = ModelRouter(self.cfg)
+        self.last_provider_label: str = f"{self.provider}:{self.model_name}"
+        self.last_tier: TaskTier = "fast"
+        self.last_fallback_used: bool = False
 
     @property
     def model_name(self) -> str:
@@ -93,14 +128,21 @@ class FreeLLMClient:
             return self.cfg.groq_model
         return self.cfg.ollama_model
 
-    def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.0) -> str:
-        """Generate plain text completion using the configured free provider."""
-        return self._call_with_retry(
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.0,
+        tier: TaskTier = "fast",
+    ) -> str:
+        """Generate plain text completion using routed model with automatic failover."""
+        return self._call_with_failover(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=temperature,
             response_model=None,
             json_mode=False,
+            tier=tier,
         )
 
     def generate_structured(
@@ -109,6 +151,7 @@ class FreeLLMClient:
         user_prompt: str,
         response_model: type[T],
         temperature: float = 0.0,
+        tier: TaskTier = "fast",
     ) -> T:
         """Generate a JSON response validated against a Pydantic model with auto-repair retry."""
         field_guide = _describe_flat_fields(response_model)
@@ -124,12 +167,13 @@ class FreeLLMClient:
         prompt_to_send = user_prompt
 
         for attempt in range(2):
-            raw = self._call_with_retry(
+            raw = self._call_with_failover(
                 system_prompt=augmented_system,
                 user_prompt=prompt_to_send,
                 temperature=temperature,
                 response_model=response_model,
                 json_mode=True,
+                tier=tier if attempt == 0 else "strong",
             )
             try:
                 return parse_structured_json(raw, response_model)
@@ -147,53 +191,96 @@ class FreeLLMClient:
             f"Failed to parse structured output for {response_model.__name__}: {last_error}"
         ) from last_error
 
-    def _call_with_retry(
+    def _invoke_target(
         self,
+        target: ModelTarget,
         system_prompt: str,
         user_prompt: str,
         temperature: float,
         response_model: type[BaseModel] | None,
         json_mode: bool,
     ) -> str:
-        """Retry free-tier rate-limit (HTTP 429) responses with exponential backoff."""
-        for attempt in range(self.max_retries):
-            try:
-                if self.provider == "gemini":
-                    return self._call_gemini(
+        if target.provider == "gemini":
+            return self._call_gemini(
+                model=target.model,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                response_model=response_model,
+                json_mode=json_mode,
+            )
+        if target.provider == "groq":
+            return self._call_openai_compat(
+                provider_name="groq",
+                base_url="https://api.groq.com/openai/v1",
+                api_key=self.cfg.groq_api_key,
+                model=target.model,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                json_mode=json_mode,
+            )
+        return self._call_openai_compat(
+            provider_name="ollama",
+            base_url=self.cfg.ollama_base_url,
+            api_key="ollama",
+            model=target.model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            json_mode=json_mode,
+        )
+
+    def _call_with_failover(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float,
+        response_model: type[BaseModel] | None,
+        json_mode: bool,
+        tier: TaskTier = "fast",
+    ) -> str:
+        """Execute across routed primary + fallback candidates with smart retry & failover."""
+        candidates = self.router.get_candidates(tier=tier)
+        last_exc: Exception | None = None
+
+        for idx, target in enumerate(candidates):
+            has_next = idx < len(candidates) - 1
+            retries_for_target = 2 if has_next else self.max_retries
+
+            for attempt in range(retries_for_target):
+                try:
+                    output = self._invoke_target(
+                        target=target,
                         system_prompt=system_prompt,
                         user_prompt=user_prompt,
                         temperature=temperature,
                         response_model=response_model,
                         json_mode=json_mode,
                     )
-                if self.provider == "groq":
-                    return self._call_openai_compat(
-                        base_url="https://api.groq.com/openai/v1",
-                        api_key=self.cfg.groq_api_key,
-                        model=self.cfg.groq_model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        temperature=temperature,
-                        json_mode=json_mode,
-                    )
-                return self._call_openai_compat(
-                    base_url=self.cfg.ollama_base_url,
-                    api_key="ollama",
-                    model=self.cfg.ollama_model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    temperature=temperature,
-                    json_mode=json_mode,
-                )
-            except Exception as exc:
-                if _is_retryable_error(exc) and attempt < self.max_retries - 1:
-                    time.sleep(2.0 * (2**attempt))
-                    continue
-                raise
-        raise RuntimeError("Exceeded max retries calling LLM provider.")
+                    self.last_provider_label = target.label
+                    self.last_tier = target.tier
+                    self.last_fallback_used = idx > 0
+                    return output
+                except Exception as exc:
+                    last_exc = exc
+                    if _is_immediate_failover_error(exc) and has_next:
+                        break  # Immediately move to next model/provider without sleeping
+                    if _is_retryable_error(exc):
+                        if attempt < retries_for_target - 1:
+                            time.sleep(1.5 * (2**attempt))
+                            continue
+                        if has_next:
+                            break  # Exhausted retries on this candidate; try fallback candidate
+                    raise
+
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No LLM provider candidates available.")
 
     def _call_gemini(
         self,
+        model: str,
         system_prompt: str,
         user_prompt: str,
         temperature: float,
@@ -219,7 +306,7 @@ class FreeLLMClient:
                 config_kwargs["response_schema"] = response_model
 
         response = client.models.generate_content(
-            model=self.cfg.gemini_model,
+            model=model,
             contents=user_prompt,
             config=types.GenerateContentConfig(**config_kwargs),
         )
@@ -227,6 +314,7 @@ class FreeLLMClient:
 
     def _call_openai_compat(
         self,
+        provider_name: str,
         base_url: str,
         api_key: str,
         model: str,
@@ -235,7 +323,7 @@ class FreeLLMClient:
         temperature: float,
         json_mode: bool = False,
     ) -> str:
-        if self.provider == "groq" and (not api_key or api_key == "your_groq_api_key_here"):
+        if provider_name == "groq" and (not api_key or api_key == "your_groq_api_key_here"):
             raise RuntimeError(
                 "GROQ_API_KEY belum diisi. Dapatkan API key gratis di "
                 "https://console.groq.com/keys lalu masukkan ke file .env"
@@ -246,6 +334,7 @@ class FreeLLMClient:
         kwargs: dict = {
             "model": model,
             "temperature": temperature,
+            "max_tokens": 512 if json_mode else 800,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},

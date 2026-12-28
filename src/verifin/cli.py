@@ -80,6 +80,9 @@ def ingest_pdf(
 @app.command()
 def ask(
     question: Annotated[str, typer.Argument(help="Question to ask VeriFin")],
+    no_cache: Annotated[
+        bool, typer.Option("--no-cache", help="Bypass semantic cache for this query")
+    ] = False,
 ) -> None:
     """Query the Hybrid SQL + RAG Agent from the terminal."""
     settings.ensure_dirs()
@@ -87,12 +90,18 @@ def ask(
     vector_store = NarrativeVectorStore()
     try:
         agent = VeriFinAgent(warehouse=warehouse, vector_store=vector_store)
-        res = agent.query(question)
+        res = agent.query(question, use_cache=not no_cache)
+        cache_tag = f" | CACHE HIT ({res.cache_similarity:.2f})" if res.cache_hit else ""
+        fb_tag = " | FAILOVER" if res.fallback_used else ""
+        title = (
+            f"VeriFin [{res.route_used.upper()} | {res.provider} | "
+            f"{res.latency_ms:.0f} ms{cache_tag}{fb_tag}]"
+        )
         console.print(
             Panel(
                 res.answer,
-                title=f"VeriFin [{res.route_used.upper()}] ({res.latency_ms:.0f} ms)",
-                border_style="green" if not res.abstained else "yellow",
+                title=title,
+                border_style="cyan" if res.cache_hit else ("green" if not res.abstained else "yellow"),
             )
         )
         if res.sql_query:
@@ -100,9 +109,25 @@ def ask(
         if res.citations:
             console.print("[bold]Citations:[/bold]")
             for c in res.citations:
-                console.print(f"  - {c.source_doc} (p. {c.page_number}, {c.company} FY{c.fiscal_year})")
+                console.print(
+                    f"  - {c.source_doc} (p. {c.page_number}, {c.company} FY{c.fiscal_year})"
+                )
     finally:
         warehouse.close()
+        vector_store.close()
+
+
+@app.command("cache-clear")
+def cache_clear() -> None:
+    """Clear all entries in the local Qdrant semantic cache."""
+    from verifin.cache.semantic_cache import SemanticCache
+
+    settings.ensure_dirs()
+    vector_store = NarrativeVectorStore()
+    try:
+        SemanticCache(vector_store=vector_store).clear()
+        console.print("[green]Semantic cache cleared.[/green]")
+    finally:
         vector_store.close()
 
 

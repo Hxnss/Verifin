@@ -77,10 +77,18 @@ class NarrativeVectorStore:
             self._embedder = SimpleHashEmbedder(dim=384)
             self._vector_size = 384
 
+    @property
+    def vector_size(self) -> int:
+        return self._vector_size
+
     def _embed(self, texts: list[str]) -> list[list[float]]:
         if isinstance(self._embedder, SimpleHashEmbedder):
             return self._embedder.embed(texts)
         return [vec.tolist() for vec in self._embedder.embed(texts)]
+
+    def embed_text(self, text: str) -> list[float]:
+        """Embed a single text string using the shared local embedder."""
+        return self._embed([text])[0]
 
     def _ensure_collection(self) -> None:
         existing = [c.name for c in self.client.get_collections().collections]

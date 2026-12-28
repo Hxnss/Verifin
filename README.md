@@ -1,63 +1,107 @@
 # VeriFin — Verified Financial & Regulatory Intelligence Engine
 
-**VeriFin** adalah sistem *Hybrid AI + Data Engineering* untuk menganalisis laporan keuangan dan dokumen regulasi secara terverifikasi—menggabungkan **Read-Only Text-to-SQL (DuckDB)** untuk perhitungan angka 100% deterministik dan **Hybrid RAG (Qdrant + Reranking)** untuk analisis narasi lengkap dengan sitasi halaman.
+**VeriFin** adalah platform *Hybrid AI + Data Engineering* untuk menganalisis laporan keuangan dan dokumen regulasi secara **terverifikasi (anti-halusinasi angka)**. Sistem ini memisahkan jalur **Read-Only Text-to-SQL (DuckDB)** untuk perhitungan numerik deterministik dan **Hybrid RAG (Qdrant + Reranking)** untuk analisis narasi lengkap dengan sitasi dokumen & nomor halaman.
 
 > 📄 **Dokumentasi Lengkap (Bahasa Indonesia):**
-> - Deskripsi judul, tujuan, dan arsitektur: [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md)
+> - Deskripsi judul, tujuan bisnis/karier, & arsitektur detail: [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md)
 > - Panduan eksekusi step-by-step end-to-end: [docs/STEP_BY_STEP_GUIDE.md](docs/STEP_BY_STEP_GUIDE.md)
 
-## Arsitektur (Week 1 Core)
+---
+
+## Arsitektur Sistem
 
 ```mermaid
 flowchart LR
     A["Public Sources\n(SEC EDGAR API / IDX PDF)"] --> B["Ingestion & Parsing\n(sec_fetcher / pdf_parser)"]
     B --> C["DuckDB Warehouse\n(Verified Numbers)"]
     B --> D["Qdrant Vector Store\n(Hybrid Search + Metadata)"]
-    C --> E["VeriFin Agent\n(Router + SQL Guardrail + Abstention)"]
+    C --> E["VeriFin Agent\n(Router + Self-Healing SQL + Provenance + Abstention)"]
     D --> E
     E --> F["FastAPI & CLI\n(Answer + SQL + Page Citations)"]
+    F --> G["Automated Eval Suite\n(Golden Dataset + CI)"]
 ```
+
+---
+
+## Fitur Produksi yang Sudah Dibangun & Teruji
+
+* **Compound Query Router (`sql` / `rag` / `hybrid` / `abstain`):** Menentukan secara otomatis jalur eksekusi dan filter metadata (`company`, `fiscal_year`), serta menolak pertanyaan di luar domain (*abstention guardrail*).
+* **Safe & Self-Healing Text-to-SQL (DuckDB):**
+  * Memblokir semua statement destruktif (`DROP`, `DELETE`, `INSERT`, multi-statement) di level validator.
+  * **Self-healing retry loop:** Jika DuckDB melempar error (`BinderException` / sintaks), pesan error dikirim balik ke LLM untuk perbaikan otomatis.
+  * **Deterministic Multi-Company Guardrail:** Secara deterministik menghapus `LIMIT 1` pada query perbandingan multi-emiten agar tidak terjadi *false abstention*.
+  * **Deterministic SQL Provenance Fallback:** Menjamin setiap query agregasi/YoY tetap membawa sitasi `source_doc` & `source_page` dari DuckDB.
+* **Hybrid RAG (Qdrant + FastEmbed):** Pencarian vektor lokal gratis (`BAAI/bge-small-en-v1.5`) dipadukan dengan *lexical overlap reranking* dan filter metadata ketat.
+* **Resilient Free-Tier LLM Client:** Mendukung **Groq Free Tier** (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`), **Google Gemini Free Tier** (`gemini-2.5-flash` / `gemini-2.5-flash-lite`), dan **Ollama Lokal** — lengkap dengan *native structured outputs*, *JSON wrapper auto-unwrap*, *validation repair retry*, `max_tokens` cap, dan *exponential backoff* untuk HTTP `429`/`503`/timeout.
+* **Automated Evaluation Suite & GitHub Actions CI:** Runner evaluasi otomatis ([evals/run_eval.py](evals/run_eval.py)) dengan dukungan format desimal titik & koma Indonesia, pelaporan JSON, plus CI `ruff` + `pytest` di [.github/workflows/ci.yml](.github/workflows/ci.yml).
+
+---
+
+## Hasil Benchmark & Iterasi Engineering (Starter Golden Eval — 12 Kasus)
+
+| Iterasi | Perubahan Engineering | Route Acc | SQL | RAG | Hybrid | Abstain | Overall Pass Rate |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **v0.1 (Baseline)** | Initial Hybrid SQL + RAG Agent | 100% | 2/4 | 4/4 | 2/2 | 2/2 | **10/12 (83.33%)** |
+| **v0.2 (Hardened SQL)** | Native JSON + SQL Provenance Fallback + Self-Healing SQL + Deterministic `LIMIT 1` Guardrail | 100% | 4/4 | 4/4 | 1/2 | 2/2 | **11/12 (91.67%)** |
+| **v0.3 (Current)** | YoY Base-Value Selection (`old_val`, `new_val`) + Indonesian Comma-Decimal Eval Matching | **100%** | **4/4** | **4/4** | **2/2** | **2/2** | **12/12 (100%)** |
+
+> *Catatan: Langkah optimasi berikutnya di Fase 2 (**Semantic Cache + Model Routing**) ditargetkan untuk memangkas p95 latency dan konsumsi kuota API pada query berulang.*
+
+---
 
 ## Quickstart (Free Tier Ready)
 
-1. **Install dependencies:**
-   ```bash
-   uv venv && source .venv/bin/activate
-   uv pip install -e ".[dev]"
-   ```
+### 1. Setup Virtual Environment & Install
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
 
-2. **Konfigurasi Free-Tier LLM:**
-   ```bash
-   cp .env.example .env
-   ```
-   Isi salah satu provider gratis di `.env`:
-   - **Gemini Free Tier (Default):** `LLM_PROVIDER=gemini` + `GEMINI_API_KEY` dari Google AI Studio.
-   - **Groq Free Tier:** `LLM_PROVIDER=groq` + `GROQ_API_KEY`.
-   - **Ollama (100% Lokal):** `LLM_PROVIDER=ollama` + jalankan `ollama pull qwen2.5:7b`.
+**Linux / macOS:**
+```bash
+uv venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
+```
 
-3. **Seed data sampel & uji coba:**
-   ```bash
-   verifin seed
-   verifin ask "Bandingkan pertumbuhan laba bersih BBCA dan BBRI dari 2023 ke 2024"
-   ```
+### 2. Konfigurasi Free-Tier LLM (Cukup 1 API Key)
+```powershell
+Copy-Item .env.example .env   # Linux/macOS: cp .env.example .env
+```
+Edit `.env` dan isi **salah satu** provider gratis:
+* **Groq Free Tier (Direkomendasikan untuk kecepatan):** `LLM_PROVIDER=groq`, `GROQ_API_KEY=...`, `GROQ_MODEL=openai/gpt-oss-20b` (atau `openai/gpt-oss-120b`).
+* **Google Gemini Free Tier:** `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-2.5-flash-lite` (atau `gemini-2.5-flash`).
+* **Ollama (100% Lokal):** `LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5:7b`.
 
-4. **Ingest data publik nyata (SEC EDGAR — gratis tanpa API key):**
-   ```bash
-   verifin ingest-sec AAPL NVDA MSFT
-   ```
+### 3. Seed Data Sampel, Uji Agent & Jalankan Eval
+```powershell
+verifin seed
+verifin ask "Bandingkan pertumbuhan laba bersih BBCA dan BBRI dari 2023 ke 2024 beserta risikonya"
+python evals/run_eval.py
+```
 
-5. **Ingest PDF lokal (misal Annual Report BEI/IDX):**
-   ```bash
-   verifin ingest-pdf data/raw/BBCA_AR_2024.pdf --company BBCA --year 2024
-   ```
+### 4. Ingest Data Publik Nyata (SEC EDGAR & PDF Lokal)
+```powershell
+# Data 10-K publik resmi SEC EDGAR (gratis tanpa API key)
+verifin ingest-sec AAPL NVDA MSFT
 
-6. **Jalankan API Server:**
-   ```bash
-   verifin serve
-   # Buka Swagger UI: http://localhost:8000/docs
-   ```
+# PDF laporan tahunan lokal (misal emiten BEI/IDX)
+verifin ingest-pdf data/raw/BBCA_AR_2024.pdf --company BBCA --year 2024
+```
+
+### 5. Jalankan API Server & Quality Checks
+```powershell
+ruff check src tests evals
+pytest -v
+verifin serve
+# Buka Swagger UI: http://localhost:8000/docs
+```
+
+---
 
 ## Roadmap 3 Minggu
-- [x] **Week 1 (Core AI):** Dual-path DuckDB + Qdrant, Public SEC/PDF Ingestion, Hybrid Router Agent, Read-Only SQL Guardrail, Abstention, FastAPI & CLI, Unit Tests.
-- [ ] **Week 2 (Production AI):** Golden Eval Suite (30–50 soal), Langfuse Observability, Semantic Caching & Model Routing Benchmark, MCP Server (`FastMCP`), Web UI.
-- [ ] **Week 3 (Data Engineering):** Dagster Idempotent Pipelines (SHA-256 hashing), MinIO Bronze Storage, `dbt-core` Silver→Gold Marts, Data Quality Gates, GitHub Actions CI.
+- [x] **Week 1 (Core AI):** Dual-path DuckDB + Qdrant, Public SEC/PDF Ingestion, Hybrid Router Agent, Read-Only & Self-Healing SQL, Deterministic Provenance, Abstention, FastAPI & CLI, Unit Tests + CI.
+- [x] **Week 2.1 (Eval Baseline → 100%):** Starter Golden Eval Suite (12 kasus) mencapai **12/12 (100%)** melalui 3 iterasi engineering terukur.
+- [ ] **Week 2.2–2.5 (Production AI):** Perluas Golden Eval ke 30–50 soal + LLM-as-a-Judge, Semantic Caching & Model Routing Benchmark, Observability (Langfuse/Phoenix), MCP Server (`FastMCP`), Demo Web UI (Streamlit).
+- [ ] **Week 3 (Data Engineering):** `dbt-core` Medallion (Silver → Gold Marts + Custom Quality Tests), Dagster Idempotent Pipelines (SHA-256 hashing + Quality Gate sebelum Qdrant sync), MinIO Bronze Storage.

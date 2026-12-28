@@ -19,14 +19,25 @@ class Settings(BaseSettings):
     # Google Gemini Free Tier
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+    gemini_fast_model: str = "gemini-2.5-flash-lite"
 
     # Groq Free Tier
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_fast_model: str = "openai/gpt-oss-20b"
 
     # Local Ollama
     ollama_base_url: str = "http://localhost:11434/v1"
     ollama_model: str = "qwen2.5:7b"
+
+    # Model Routing & Cross-Provider Failover (Week 2.2)
+    enable_model_routing: bool = True
+    fallback_providers: str = ""  # e.g. "gemini" or "groq,gemini" (auto-detected if empty)
+
+    # Semantic Cache (Week 2.2 — shares Qdrant instance to avoid local file-lock conflicts)
+    enable_semantic_cache: bool = True
+    semantic_cache_threshold: float = 0.92
+    semantic_cache_collection: str = "verifin_semantic_cache"
 
     # Local embeddings (100% free via FastEmbed)
     embedding_model: str = "BAAI/bge-small-en-v1.5"

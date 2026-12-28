@@ -1,7 +1,79 @@
-"""Week 2 tests: Golden dataset schema integrity & future cache/MCP/eval tests."""
+"""Week 2 tests: Golden dataset, SemanticCache, ModelRouter, and automatic failover."""
+
+from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel
+
+from verifin.agent.orchestrator import GeneratedSQL, VeriFinAgent
+from verifin.cache.router import ModelRouter, ModelTarget
+from verifin.cache.semantic_cache import SemanticCache
+from verifin.config import Settings
+from verifin.ingestion.sample_seed import get_sample_metrics, get_sample_narratives
+from verifin.llm import FreeLLMClient
+from verifin.schemas import QueryResponse, RouteDecision
+from verifin.storage.vector_store import NarrativeVectorStore
+from verifin.storage.warehouse import FinancialWarehouse
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class CountingMockLLM:
+    """Tracks LLM call count and requested tiers to verify caching and routing."""
+
+    provider = "mock"
+    model_name = "mock-fast"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.last_provider_label = "mock:mock-fast"
+        self.last_tier = "fast"
+        self.last_fallback_used = False
+
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.0,
+        tier: str = "fast",
+    ) -> str:
+        self.calls.append(("generate", tier))
+        self.last_tier = tier
+        self.last_provider_label = f"mock:mock-{tier}"
+        return "Laba bersih BBCA 2024 adalah 54.8 IDR_TRILLION [BBCA_Annual_Report_2024.pdf, p. 45]."
+
+    def generate_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[T],
+        temperature: float = 0.0,
+        tier: str = "fast",
+    ) -> T:
+        self.calls.append((response_model.__name__, tier))
+        self.last_tier = tier
+        self.last_provider_label = f"mock:mock-{tier}"
+        if response_model is RouteDecision:
+            return RouteDecision(
+                route="sql",
+                reasoning="Numeric lookup",
+                companies=["BBCA"],
+                fiscal_years=[2024],
+            )  # type: ignore[return-value]
+        if response_model is GeneratedSQL:
+            return GeneratedSQL(
+                sql=(
+                    "SELECT company, fiscal_year, metric_name, value, unit, source_doc, source_page "
+                    "FROM financial_metrics "
+                    "WHERE UPPER(company) = 'BBCA' AND fiscal_year = 2024 "
+                    "AND LOWER(metric_name) = 'net_income'"
+                ),
+                explanation="Get BBCA 2024 net income",
+            )  # type: ignore[return-value]
+        raise ValueError(f"Unexpected response_model: {response_model}")
 
 
 def test_golden_dataset_is_valid_json_and_covers_all_routes():
@@ -16,3 +88,121 @@ def test_golden_dataset_is_valid_json_and_covers_all_routes():
         assert "id" in item
         assert "question" in item
         assert "expect_abstain" in item
+
+
+def test_semantic_cache_hit_and_invalidation():
+    cfg = Settings(qdrant_mode="memory", semantic_cache_threshold=0.90)
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    try:
+        cache = SemanticCache(vector_store=vs, cfg=cfg)
+        assert cache.lookup("Berapa laba bersih BBCA 2024?") is None
+
+        sample_resp = QueryResponse(
+            question="Berapa laba bersih BBCA 2024?",
+            route_used="sql",
+            answer="54.8 triliun IDR",
+            provider="groq:openai/gpt-oss-20b",
+            latency_ms=1200.0,
+        )
+        cache.store("Berapa laba bersih BBCA 2024?", sample_resp)
+
+        hit = cache.lookup("berapa laba bersih BBCA 2024?")
+        assert hit is not None
+        assert hit.cache_hit is True
+        assert hit.cache_similarity is not None and hit.cache_similarity >= 0.90
+        assert hit.answer == "54.8 triliun IDR"
+
+        stats = cache.stats()
+        assert stats["entries"] == 1
+        assert stats["hits"] == 1
+
+        # Invalidation must clear cached responses
+        cache.clear()
+        assert cache.lookup("Berapa laba bersih BBCA 2024?") is None
+    finally:
+        vs.close()
+
+
+def test_agent_uses_semantic_cache_and_zero_llm_calls_on_hit():
+    cfg = Settings(qdrant_mode="memory", enable_semantic_cache=True)
+    warehouse = FinancialWarehouse(db_path=":memory:")
+    warehouse.upsert_metrics(get_sample_metrics())
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    vs.upsert_chunks(get_sample_narratives())
+    mock_llm = CountingMockLLM()
+    try:
+        agent = VeriFinAgent(
+            warehouse=warehouse,
+            vector_store=vs,
+            llm=mock_llm,  # type: ignore[arg-type]
+            cfg=cfg,
+        )
+        r1 = agent.query("Berapa laba bersih BBCA 2024?")
+        calls_after_first = len(mock_llm.calls)
+        assert r1.cache_hit is False
+        assert calls_after_first == 3  # router + sql + synthesis
+
+        # Second identical query must hit cache with 0 additional LLM calls
+        r2 = agent.query("Berapa laba bersih BBCA 2024?")
+        assert r2.cache_hit is True
+        assert len(mock_llm.calls) == calls_after_first
+    finally:
+        warehouse.close()
+        vs.close()
+
+
+def test_model_router_fast_strong_and_cross_provider_failover_chain():
+    cfg = Settings(
+        llm_provider="groq",
+        groq_api_key="gsk_fake_test_key",
+        groq_model="openai/gpt-oss-120b",
+        groq_fast_model="openai/gpt-oss-20b",
+        gemini_api_key="AIza_fake_test_key",
+        gemini_model="gemini-2.5-flash",
+        gemini_fast_model="gemini-2.5-flash-lite",
+        enable_model_routing=True,
+    )
+    router = ModelRouter(cfg)
+
+    fast_chain = router.get_candidates(tier="fast")
+    assert fast_chain[0].label == "groq:openai/gpt-oss-20b"
+    assert fast_chain[1].label == "groq:openai/gpt-oss-120b"
+    assert fast_chain[2].label == "gemini:gemini-2.5-flash-lite"
+
+    strong_chain = router.get_candidates(tier="strong")
+    assert strong_chain[0].label == "groq:openai/gpt-oss-120b"
+    assert strong_chain[1].label == "groq:openai/gpt-oss-20b"
+    assert strong_chain[2].label == "gemini:gemini-2.5-flash-lite"
+
+
+def test_llm_client_auto_failover_on_rpd_limit(monkeypatch):
+    cfg = Settings(
+        llm_provider="groq",
+        groq_api_key="gsk_fake_test_key",
+        groq_model="openai/gpt-oss-120b",
+        groq_fast_model="openai/gpt-oss-20b",
+        gemini_api_key="AIza_fake_test_key",
+        gemini_fast_model="gemini-2.5-flash-lite",
+    )
+    client = FreeLLMClient(cfg=cfg)
+    attempted: list[str] = []
+
+    def fake_invoke(
+        target: ModelTarget,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float,
+        response_model,
+        json_mode: bool,
+    ) -> str:
+        attempted.append(target.label)
+        if target.model == "openai/gpt-oss-120b":
+            raise RuntimeError("Error code: 429 - Rate limit reached on requests per day (RPD)")
+        return "Recovered via fallback!"
+
+    monkeypatch.setattr(client, "_invoke_target", fake_invoke)
+    out = client.generate("sys", "user", tier="strong")
+    assert out == "Recovered via fallback!"
+    assert attempted == ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"]
+    assert client.last_provider_label == "groq:openai/gpt-oss-20b"
+    assert client.last_fallback_used is True

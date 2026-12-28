@@ -62,4 +62,8 @@ class QueryResponse(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     abstained: bool = False
     provider: str = ""
+    model_tier: str = "default"
+    fallback_used: bool = False
+    cache_hit: bool = False
+    cache_similarity: float | None = None
     latency_ms: float = 0.0

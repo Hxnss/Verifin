@@ -47,7 +47,12 @@ app = FastAPI(
 
 
 class QueryRequest(BaseModel):
-    question: str = Field(..., min_length=3, examples=["Bandingkan pertumbuhan laba bersih BBCA dan BBRI 2023-2024"])
+    question: str = Field(
+        ...,
+        min_length=3,
+        examples=["Bandingkan pertumbuhan laba bersih BBCA dan BBRI 2023-2024"],
+    )
+    use_cache: bool = Field(default=True, description="Set false to bypass semantic cache")
 
 
 class SECIngestRequest(BaseModel):
@@ -62,14 +67,34 @@ class PDFIngestRequest(BaseModel):
     section: str = "annual_report"
 
 
+def _invalidate_cache() -> None:
+    if state.agent.cache is not None:
+        state.agent.cache.clear()
+
+
 @app.get("/health")
 def health() -> dict:
     return {
         "status": "ok",
         "llm_provider": settings.llm_provider,
+        "model_routing_enabled": settings.enable_model_routing,
+        "semantic_cache": state.agent.cache.stats() if state.agent.cache else None,
         "qdrant_mode": settings.qdrant_mode,
         "warehouse_schema": state.warehouse.get_schema_summary(),
     }
+
+
+@app.get("/cache/stats")
+def cache_stats() -> dict:
+    if state.agent.cache is None:
+        return {"enabled": False}
+    return {"enabled": True, **state.agent.cache.stats()}
+
+
+@app.post("/cache/clear")
+def cache_clear() -> dict:
+    _invalidate_cache()
+    return {"status": "cleared"}
 
 
 @app.post("/ingest/seed-sample")
@@ -77,6 +102,7 @@ def ingest_sample_data() -> dict:
     """Load built-in IDX banking sample metrics & narrative excerpts for instant testing."""
     metrics_count = state.warehouse.upsert_metrics(get_sample_metrics())
     chunks_count = state.vector_store.upsert_chunks(get_sample_narratives())
+    _invalidate_cache()
     return {
         "status": "seeded",
         "metrics_upserted": metrics_count,
@@ -96,7 +122,10 @@ def ingest_sec_filings(req: SECIngestRequest) -> dict:
             details[ticker.upper()] = count
             total += count
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Failed ingesting {ticker}: {exc}") from exc
+            raise HTTPException(
+                status_code=400, detail=f"Failed ingesting {ticker}: {exc}"
+            ) from exc
+    _invalidate_cache()
     return {"status": "ok", "total_metrics_upserted": total, "by_ticker": details}
 
 
@@ -111,6 +140,7 @@ def ingest_local_pdf(req: PDFIngestRequest) -> dict:
             section=req.section,
         )
         count = state.vector_store.upsert_chunks(chunks)
+        _invalidate_cache()
         return {"status": "ok", "chunks_upserted": count, "source": req.pdf_path}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -120,6 +150,6 @@ def ingest_local_pdf(req: PDFIngestRequest) -> dict:
 def query_agent(req: QueryRequest) -> QueryResponse:
     """Ask a financial or regulatory question using the Hybrid SQL + RAG Agent."""
     try:
-        return state.agent.query(req.question)
+        return state.agent.query(req.question, use_cache=req.use_cache)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
