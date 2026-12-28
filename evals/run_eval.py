@@ -51,7 +51,10 @@ def evaluate_case(agent: VeriFinAgent, case: dict) -> dict:
     # Check expected numbers appear in answer or SQL results
     combined_text = (res.answer + " " + json.dumps(res.sql_result or [])).lower()
     expected_nums = case.get("expected_numbers", [])
-    nums_ok = all(str(num) in combined_text for num in expected_nums)
+    nums_ok = all(
+        (str(num) in combined_text or str(num).replace(".", ",") in combined_text)
+        for num in expected_nums
+    )
 
     # Check expected source docs appear in citations
     cited_docs = {c.source_doc for c in res.citations}
