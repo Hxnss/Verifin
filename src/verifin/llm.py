@@ -64,13 +64,15 @@ def parse_structured_json(raw: str, response_model: type[T]) -> T:
 
 
 def _is_retryable_error(exc: Exception) -> bool:
-    msg = str(exc).lower()
+    msg = f"{type(exc).__name__} {exc}".lower()
     return any(
         token in msg
         for token in (
             "429", "502", "503", "504",
             "rate limit", "rate_limit", "resource_exhausted",
             "too many requests", "unavailable", "high demand", "overloaded",
+            "disconnected", "remoteprotocolerror", "connecterror",
+            "readerror", "timeout", "timed out", "connection reset",
         )
     )
 
