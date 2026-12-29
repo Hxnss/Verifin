@@ -105,7 +105,7 @@ flowchart TD
 
 * **LLM Gratis:**
   * **Groq Free Tier:** `openai/gpt-oss-20b` (cepat, kuota longgar) atau `openai/gpt-oss-120b` (reasoning kuat).
-  * **Google Gemini Free Tier:** `gemini-2.5-flash-lite` atau `gemini-2.5-flash`.
+  * **Google Gemini Free Tier:** `gemini-3.5-flash-lite` (cepat) atau `gemini-helium` (reasoning & sintesis).
   * **Lokal 100% Offline:** Ollama (`qwen2.5:7b`).
 * **Embedding:** `FastEmbed` (`BAAI/bge-small-en-v1.5`) — 100% lokal & gratis.
 * **Storage:** DuckDB + Qdrant embedded local (atau Docker via `docker-compose.yml`).

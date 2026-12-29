@@ -18,8 +18,8 @@ class Settings(BaseSettings):
 
     # Google Gemini Free Tier
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_fast_model: str = "gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-helium"
+    gemini_fast_model: str = "gemini-3.5-flash-lite"
 
     # Groq Free Tier
     groq_api_key: str = ""

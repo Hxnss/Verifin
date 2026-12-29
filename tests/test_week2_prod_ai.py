@@ -158,8 +158,8 @@ def test_model_router_fast_strong_and_cross_provider_failover_chain():
         groq_model="openai/gpt-oss-120b",
         groq_fast_model="openai/gpt-oss-20b",
         gemini_api_key="AIza_fake_test_key",
-        gemini_model="gemini-2.5-flash",
-        gemini_fast_model="gemini-2.5-flash-lite",
+        gemini_model="gemini-helium",
+        gemini_fast_model="gemini-3.5-flash-lite",
         enable_model_routing=True,
     )
     router = ModelRouter(cfg)
@@ -167,12 +167,12 @@ def test_model_router_fast_strong_and_cross_provider_failover_chain():
     fast_chain = router.get_candidates(tier="fast")
     assert fast_chain[0].label == "groq:openai/gpt-oss-20b"
     assert fast_chain[1].label == "groq:openai/gpt-oss-120b"
-    assert fast_chain[2].label == "gemini:gemini-2.5-flash-lite"
+    assert fast_chain[2].label == "gemini:gemini-3.5-flash-lite"
 
     strong_chain = router.get_candidates(tier="strong")
     assert strong_chain[0].label == "groq:openai/gpt-oss-120b"
     assert strong_chain[1].label == "groq:openai/gpt-oss-20b"
-    assert strong_chain[2].label == "gemini:gemini-2.5-flash-lite"
+    assert strong_chain[2].label == "gemini:gemini-3.5-flash-lite"
 
 
 def test_llm_client_auto_failover_on_rpd_limit(monkeypatch):
@@ -182,7 +182,7 @@ def test_llm_client_auto_failover_on_rpd_limit(monkeypatch):
         groq_model="openai/gpt-oss-120b",
         groq_fast_model="openai/gpt-oss-20b",
         gemini_api_key="AIza_fake_test_key",
-        gemini_fast_model="gemini-2.5-flash-lite",
+        gemini_fast_model="gemini-3.5-flash-lite",
     )
     client = FreeLLMClient(cfg=cfg)
     attempted: list[str] = []

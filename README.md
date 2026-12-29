@@ -32,7 +32,7 @@ flowchart LR
   * **Deterministic Multi-Company Guardrail:** Secara deterministik menghapus `LIMIT 1` pada query perbandingan multi-emiten agar tidak terjadi *false abstention*.
   * **Deterministic SQL Provenance Fallback:** Menjamin setiap query agregasi/YoY tetap membawa sitasi `source_doc` & `source_page` dari DuckDB.
 * **Hybrid RAG (Qdrant + FastEmbed):** Pencarian vektor lokal gratis (`BAAI/bge-small-en-v1.5`) dipadukan dengan *lexical overlap reranking* dan filter metadata ketat.
-* **Resilient Free-Tier LLM Client:** Mendukung **Groq Free Tier** (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`), **Google Gemini Free Tier** (`gemini-2.5-flash` / `gemini-2.5-flash-lite`), dan **Ollama Lokal** — lengkap dengan *native structured outputs*, *JSON wrapper auto-unwrap*, *validation repair retry*, `max_tokens` cap, dan *exponential backoff* untuk HTTP `429`/`503`/timeout.
+* **Resilient Free-Tier LLM Client:** Mendukung **Groq Free Tier** (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`), **Google Gemini Free Tier** (`gemini-helium` / `gemini-3.5-flash-lite`), dan **Ollama Lokal** — lengkap dengan *native structured outputs*, *JSON wrapper auto-unwrap*, *validation repair retry*, `max_tokens` cap, dan *exponential backoff* untuk HTTP `429`/`503`/timeout.
 * **Automated Evaluation Suite & GitHub Actions CI:** Runner evaluasi otomatis ([evals/run_eval.py](evals/run_eval.py)) dengan dukungan format desimal titik & koma Indonesia, pelaporan JSON, plus CI `ruff` + `pytest` di [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ---
@@ -71,7 +71,7 @@ Copy-Item .env.example .env   # Linux/macOS: cp .env.example .env
 ```
 Edit `.env` dan isi **salah satu** provider gratis:
 * **Groq Free Tier (Direkomendasikan untuk kecepatan):** `LLM_PROVIDER=groq`, `GROQ_API_KEY=...`, `GROQ_MODEL=openai/gpt-oss-20b` (atau `openai/gpt-oss-120b`).
-* **Google Gemini Free Tier:** `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-2.5-flash-lite` (atau `gemini-2.5-flash`).
+* **Google Gemini Free Tier:** `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-helium`, `GEMINI_FAST_MODEL=gemini-3.5-flash-lite`.
 * **Ollama (100% Lokal):** `LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5:7b`.
 
 ### 3. Seed Data Sampel, Uji Agent & Jalankan Eval
