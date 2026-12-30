@@ -1,12 +1,12 @@
-# VeriFin Demo UI (Week 2)
+# VeriFin Demo UI (Streamlit)
 
-Folder ini disiapkan untuk membangun antarmuka demo (pilih salah satu):
-1. **Streamlit (`ui/app.py`)** — tercepat (30–60 menit) untuk menampilkan:
-   - Input pertanyaan + filter emiten/tahun
-   - Jawaban AI terverifikasi
-   - Panel **SQL Executed** + tabel hasil query DuckDB
-   - Panel **Citations** (nama dokumen, nomor halaman, kutipan)
-   - Badge **Route (`SQL` / `RAG` / `HYBRID` / `ABSTAIN`)**, **Cache Hit**, dan **Latency (ms)**
-2. **Next.js (`ui/web/`)** — opsional jika ingin tampilan dashboard lebih custom.
+Antarmuka demo interaktif di `ui/app.py` memiliki **3 tab**:
+1. **🔍 Research Assistant:** Preset pertanyaan (SQL, Compare, Hybrid, Abstention), jawaban terverifikasi, panel **SQL Executed & Verified Table**, kartu **Citations + Nomor Halaman**, dan **Execution Trace Waterfall**.
+2. **📈 Observability & Traces:** Membaca `data/traces/traces.jsonl` secara real-time (total query, cache hit rate, auto-failover count, trend latency).
+3. **🏆 Evaluation Benchmarks:** Memvisualisasikan laporan JSON dari `data/evals/` (Cold vs Warm Semantic Cache benchmark).
 
-> UI cukup memanggil endpoint FastAPI `POST http://localhost:8000/query` dan `GET http://localhost:8000/health`.
+## Cara Menjalankan
+```powershell
+pip install -e ".[prod-ai]"
+streamlit run ui/app.py
+```

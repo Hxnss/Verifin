@@ -90,12 +90,24 @@ verifin ingest-sec AAPL NVDA MSFT
 verifin ingest-pdf data/raw/BBCA_AR_2024.pdf --company BBCA --year 2024
 ```
 
-### 5. Jalankan API Server & Quality Checks
+### 5. Jalankan API Server, Demo UI, MCP Server & Quality Checks
 ```powershell
-ruff check src tests evals
+# Lint & Automated Tests
+ruff check src tests evals ui
 pytest -v
+
+# Cold vs Warm Semantic Cache Benchmark
+python evals/run_eval.py --benchmark-cache
+
+# FastAPI REST Server (Swagger UI: http://localhost:8000/docs)
 verifin serve
-# Buka Swagger UI: http://localhost:8000/docs
+
+# Interactive Streamlit Demo UI (Research + Observability Traces + Benchmarks)
+pip install -e ".[prod-ai]"
+streamlit run ui/app.py
+
+# Model Context Protocol (MCP) Server untuk Claude Desktop / Cursor / AI Client
+verifin mcp
 ```
 
 ---
@@ -103,5 +115,6 @@ verifin serve
 ## Roadmap 3 Minggu
 - [x] **Week 1 (Core AI):** Dual-path DuckDB + Qdrant, Public SEC/PDF Ingestion, Hybrid Router Agent, Read-Only & Self-Healing SQL, Deterministic Provenance, Abstention, FastAPI & CLI, Unit Tests + CI.
 - [x] **Week 2.1 (Eval Baseline → 100%):** Starter Golden Eval Suite (12 kasus) mencapai **12/12 (100%)** melalui 3 iterasi engineering terukur.
-- [ ] **Week 2.2–2.5 (Production AI):** Perluas Golden Eval ke 30–50 soal + LLM-as-a-Judge, Semantic Caching & Model Routing Benchmark, Observability (Langfuse/Phoenix), MCP Server (`FastMCP`), Demo Web UI (Streamlit).
+- [x] **Week 2.2 (Semantic Cache + Model Routing + Auto-Failover):** Qdrant Semantic Cache (~10–14 ms Warm Cache Hit), Fast/Strong Model Routing, dan Cross-Provider Failover (Groq ↔ Gemini).
+- [x] **Week 2.3–2.5 (Observability + MCP Server + Demo UI):** Step-by-step Trace Waterfall (JSONL + Langfuse hook + `GET /traces`), `FastMCP` Server (`verifin mcp`), dan 3-tab Streamlit Dashboard ([ui/app.py](ui/app.py)).
 - [ ] **Week 3 (Data Engineering):** `dbt-core` Medallion (Silver → Gold Marts + Custom Quality Tests), Dagster Idempotent Pipelines (SHA-256 hashing + Quality Gate sebelum Qdrant sync), MinIO Bronze Storage.

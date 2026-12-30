@@ -98,7 +98,12 @@ class SemanticCache:
         normalized = self._normalize_question(question)
         vec = self.vector_store.embed_text(normalized)
         to_store = response.model_copy(
-            update={"cache_hit": False, "cache_similarity": None}
+            update={
+                "cache_hit": False,
+                "cache_similarity": None,
+                "trace_id": None,
+                "spans": [],
+            }
         )
         point = qmodels.PointStruct(
             id=self._point_id(normalized),
@@ -112,9 +117,14 @@ class SemanticCache:
         self.client.upsert(collection_name=self.collection_name, points=[point])
 
     def clear(self) -> None:
-        """Invalidate all cached answers (call after ingesting new financial documents)."""
+        """Invalidate all cached answers reliably across Windows and Linux local Qdrant."""
         existing = [c.name for c in self.client.get_collections().collections]
         if self.collection_name in existing:
+            # Delete rows inside SQLite directly (avoids Windows file-lock unlink failures)
+            self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=qmodels.FilterSelector(filter=qmodels.Filter()),
+            )
             self.client.delete_collection(collection_name=self.collection_name)
         self._ensure_collection()
         self.hits = 0

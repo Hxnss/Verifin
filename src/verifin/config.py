@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     semantic_cache_threshold: float = 0.92
     semantic_cache_collection: str = "verifin_semantic_cache"
 
+    # Observability & Tracing (Week 2.3 — local JSONL + optional Langfuse forwarding)
+    enable_tracing: bool = True
+    trace_log_path: Path = Path("./data/traces/traces.jsonl")
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
+
     # Local embeddings (100% free via FastEmbed)
     embedding_model: str = "BAAI/bge-small-en-v1.5"
 
@@ -59,6 +66,7 @@ class Settings(BaseSettings):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "raw").mkdir(parents=True, exist_ok=True)
         self.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
+        self.trace_log_path.parent.mkdir(parents=True, exist_ok=True)
         if self.qdrant_mode == "local":
             self.qdrant_local_path.mkdir(parents=True, exist_ok=True)
 

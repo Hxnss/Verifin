@@ -97,6 +97,15 @@ def cache_clear() -> dict:
     return {"status": "cleared"}
 
 
+@app.get("/traces")
+def recent_traces(limit: int = 25) -> dict:
+    """Return recent step-by-step execution traces persisted by QueryTracer."""
+    from verifin.observability.tracer import QueryTracer
+
+    traces = QueryTracer.load_recent_traces(limit=max(1, min(limit, 200)))
+    return {"count": len(traces), "traces": traces}
+
+
 @app.post("/ingest/seed-sample")
 def ingest_sample_data() -> dict:
     """Load built-in IDX banking sample metrics & narrative excerpts for instant testing."""

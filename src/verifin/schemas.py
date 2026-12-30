@@ -51,6 +51,15 @@ class Citation(BaseModel):
     excerpt: str = ""
 
 
+class SpanRecord(BaseModel):
+    """Single timed execution span inside a VeriFin query trace."""
+
+    name: str
+    duration_ms: float = 0.0
+    status: Literal["ok", "error"] = "ok"
+    metadata: dict[str, object] = Field(default_factory=dict)
+
+
 class QueryResponse(BaseModel):
     """Final verified response from VeriFin Agent."""
 
@@ -66,4 +75,6 @@ class QueryResponse(BaseModel):
     fallback_used: bool = False
     cache_hit: bool = False
     cache_similarity: float | None = None
+    trace_id: str | None = None
+    spans: list[SpanRecord] = Field(default_factory=list)
     latency_ms: float = 0.0

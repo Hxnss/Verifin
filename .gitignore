@@ -19,6 +19,7 @@ data/warehouse/*.duckdb*
 data/qdrant_local/
 data/evals/*.json
 data/evals/*.md
+data/traces/*.jsonl
 
 # dbt artifacts (Week 3)
 dbt_verifin/target/

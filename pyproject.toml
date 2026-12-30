@@ -30,11 +30,12 @@ dependencies = [
 parsing = [
     "docling>=2.0.0",
 ]
-# Week 2: Observability, MCP Server & Evals
+# Week 2: Observability, MCP Server, UI & Evals
 prod-ai = [
     "fastmcp>=0.4.0",
     "langfuse>=2.50.0",
     "litellm>=1.50.0",
+    "streamlit>=1.40.0",
 ]
 # Week 3: Data Engineering (Dagster + dbt)
 data-eng = [

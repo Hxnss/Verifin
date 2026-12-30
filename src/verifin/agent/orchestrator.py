@@ -13,6 +13,7 @@ from verifin.cache.router import TaskTier
 from verifin.cache.semantic_cache import SemanticCache
 from verifin.config import Settings, settings
 from verifin.llm import FreeLLMClient
+from verifin.observability.tracer import QueryTracer
 from verifin.schemas import Citation, QueryResponse, RouteDecision
 from verifin.storage.vector_store import NarrativeVectorStore
 from verifin.storage.warehouse import FinancialWarehouse
@@ -62,6 +63,7 @@ class VeriFinAgent:
         vector_store: NarrativeVectorStore,
         llm: FreeLLMClient | None = None,
         cache: SemanticCache | None = None,
+        tracer: QueryTracer | None = None,
         cfg: Settings | None = None,
     ) -> None:
         self.cfg = cfg or settings
@@ -71,6 +73,7 @@ class VeriFinAgent:
         self.cache: SemanticCache | None = cache
         if self.cache is None and self.cfg.enable_semantic_cache:
             self.cache = SemanticCache(vector_store=self.vector_store, cfg=self.cfg)
+        self.tracer = tracer or QueryTracer(cfg=self.cfg)
 
     def _call_structured(
         self,
@@ -277,14 +280,24 @@ class VeriFinAgent:
         return hits, citations
 
     def query(self, question: str, use_cache: bool = True) -> QueryResponse:
-        """Execute end-to-end cached + routed Hybrid SQL & RAG pipeline with citations."""
+        """Execute end-to-end cached + routed Hybrid SQL & RAG pipeline with tracing."""
+        session = self.tracer.start_trace(question)
+
         if use_cache and self.cache is not None:
-            cached = self.cache.lookup(question)
+            with session.span("semantic_cache_lookup") as meta:
+                cached = self.cache.lookup(question)
+                meta["hit"] = cached is not None
+                if cached is not None:
+                    meta["similarity"] = cached.cache_similarity
             if cached is not None:
-                return cached
+                return self.tracer.record(session, cached)
 
         start = time.perf_counter()
-        decision = self.route_question(question)
+        with session.span("route_question") as meta:
+            decision = self.route_question(question)
+            meta["route"] = decision.route
+            meta["companies"] = decision.companies
+            meta["fiscal_years"] = decision.fiscal_years
 
         if decision.route == "abstain":
             latency = (time.perf_counter() - start) * 1000.0
@@ -305,7 +318,7 @@ class VeriFinAgent:
             )
             if use_cache and self.cache is not None:
                 self.cache.store(question, response)
-            return response
+            return self.tracer.record(session, response)
 
         sql_query: str | None = None
         sql_rows: list[dict] | None = None
@@ -313,26 +326,32 @@ class VeriFinAgent:
         citations: list[Citation] = []
 
         if decision.route in ("sql", "hybrid"):
-            sql_query, sql_rows, sql_cits = self.run_sql_path(
-                question,
-                companies=decision.companies,
-                fiscal_years=decision.fiscal_years,
-            )
+            with session.span("sql_tool") as meta:
+                sql_query, sql_rows, sql_cits = self.run_sql_path(
+                    question,
+                    companies=decision.companies,
+                    fiscal_years=decision.fiscal_years,
+                )
+                meta["row_count"] = len(sql_rows)
+                meta["citation_count"] = len(sql_cits)
             citations.extend(sql_cits)
 
         if decision.route in ("rag", "hybrid"):
-            rag_hits, rag_cits = self.run_rag_path(
-                question=question,
-                companies=decision.companies,
-                fiscal_years=decision.fiscal_years,
-            )
+            with session.span("rag_tool") as meta:
+                rag_hits, rag_cits = self.run_rag_path(
+                    question=question,
+                    companies=decision.companies,
+                    fiscal_years=decision.fiscal_years,
+                )
+                meta["hit_count"] = len(rag_hits)
+                meta["top_score"] = rag_hits[0]["score"] if rag_hits else 0.0
             citations.extend(rag_cits)
 
         # Abstention guardrail if both tools returned no evidence
         if not sql_rows and not rag_hits:
             latency = (time.perf_counter() - start) * 1000.0
             provider, tier, fallback = self._current_provider_meta("fast")
-            return QueryResponse(
+            response = QueryResponse(
                 question=question,
                 route_used=decision.route,
                 answer=(
@@ -348,6 +367,7 @@ class VeriFinAgent:
                 fallback_used=fallback,
                 latency_ms=round(latency, 2),
             )
+            return self.tracer.record(session, response)
 
         evidence_parts = [f"User Question: {question}", f"Route Selected: {decision.route}"]
         if sql_rows is not None:
@@ -371,14 +391,18 @@ class VeriFinAgent:
 
         # Cost-aware routing: fast tier for single-path SQL/RAG, strong tier for multi-hop Hybrid
         synth_tier: TaskTier = "strong" if decision.route == "hybrid" else "fast"
-        answer = self._call_generate(
-            system_prompt=SYNTHESIS_SYSTEM_PROMPT,
-            user_prompt="\n\n".join(evidence_parts),
-            temperature=0.0,
-            tier=synth_tier,
-        )
+        with session.span("synthesis", requested_tier=synth_tier) as meta:
+            answer = self._call_generate(
+                system_prompt=SYNTHESIS_SYSTEM_PROMPT,
+                user_prompt="\n\n".join(evidence_parts),
+                temperature=0.0,
+                tier=synth_tier,
+            )
+            provider, tier, fallback = self._current_provider_meta(synth_tier)
+            meta["provider"] = provider
+            meta["fallback_used"] = fallback
+
         latency = (time.perf_counter() - start) * 1000.0
-        provider, tier, fallback = self._current_provider_meta(synth_tier)
         response = QueryResponse(
             question=question,
             route_used=decision.route,
@@ -394,4 +418,4 @@ class VeriFinAgent:
         )
         if use_cache and self.cache is not None:
             self.cache.store(question, response)
-        return response
+        return self.tracer.record(session, response)

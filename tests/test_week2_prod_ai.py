@@ -255,3 +255,100 @@ def test_openai_compat_recovers_from_groq_json_validate_400(monkeypatch):
     assert "response_format" in calls[0]
     assert "response_format" not in calls[1]
 
+
+def test_observability_tracer_records_spans_and_persists_jsonl(tmp_path):
+    from verifin.observability.tracer import QueryTracer
+
+    trace_file = tmp_path / "traces.jsonl"
+    cfg = Settings(
+        qdrant_mode="memory",
+        enable_semantic_cache=True,
+        enable_tracing=True,
+        trace_log_path=trace_file,
+    )
+    warehouse = FinancialWarehouse(db_path=":memory:")
+    warehouse.upsert_metrics(get_sample_metrics())
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    vs.upsert_chunks(get_sample_narratives())
+    mock_llm = CountingMockLLM()
+    try:
+        agent = VeriFinAgent(
+            warehouse=warehouse,
+            vector_store=vs,
+            llm=mock_llm,  # type: ignore[arg-type]
+            cfg=cfg,
+        )
+        r1 = agent.query("Berapa laba bersih BBCA 2024?")
+        assert r1.trace_id is not None
+        span_names_1 = [s.name for s in r1.spans]
+        assert "semantic_cache_lookup" in span_names_1
+        assert "route_question" in span_names_1
+        assert "sql_tool" in span_names_1
+        assert "synthesis" in span_names_1
+
+        r2 = agent.query("Berapa laba bersih BBCA 2024?")
+        assert r2.cache_hit is True
+        assert r2.trace_id is not None and r2.trace_id != r1.trace_id
+        assert [s.name for s in r2.spans] == ["semantic_cache_lookup"]
+
+        loaded = QueryTracer.load_recent_traces(log_path=trace_file, limit=10)
+        assert len(loaded) == 2
+        assert loaded[0]["trace_id"] == r2.trace_id
+        assert loaded[0]["cache_hit"] is True
+        assert loaded[1]["trace_id"] == r1.trace_id
+    finally:
+        warehouse.close()
+        vs.close()
+
+
+def test_mcp_tool_service_exposes_safe_sql_rag_and_agent(tmp_path):
+    import pytest
+
+    from verifin.mcp_server.server import VeriFinToolService
+
+    cfg = Settings(
+        qdrant_mode="memory",
+        enable_semantic_cache=False,
+        enable_tracing=True,
+        trace_log_path=tmp_path / "mcp_traces.jsonl",
+    )
+    warehouse = FinancialWarehouse(db_path=":memory:")
+    warehouse.upsert_metrics(get_sample_metrics())
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    vs.upsert_chunks(get_sample_narratives())
+    agent = VeriFinAgent(
+        warehouse=warehouse,
+        vector_store=vs,
+        llm=CountingMockLLM(),  # type: ignore[arg-type]
+        cfg=cfg,
+    )
+    svc = VeriFinToolService(warehouse=warehouse, vector_store=vs, agent=agent)
+    try:
+        companies = svc.list_indexed_companies()
+        assert "BBCA" in companies["schema_summary"]
+
+        sql_out = svc.query_financial_warehouse(
+            "SELECT company, value FROM financial_metrics "
+            "WHERE UPPER(company) = 'BBCA' AND fiscal_year = 2024 AND metric_name = 'net_income'"
+        )
+        assert sql_out["row_count"] == 1
+        assert sql_out["rows"][0]["value"] == 54.8
+
+        # MCP SQL tool must enforce read-only guardrail
+        with pytest.raises(ValueError, match="read-only|forbidden"):
+            svc.query_financial_warehouse("DROP TABLE financial_metrics")
+
+        rag_out = svc.search_financial_narratives(
+            query="cybersecurity risk", company="BBCA", fiscal_year=2024, top_k=2
+        )
+        assert rag_out["hit_count"] >= 1
+        assert rag_out["hits"][0]["company"] == "BBCA"
+
+        ans_out = svc.ask_verifin("Berapa laba bersih BBCA 2024?", use_cache=False)
+        assert ans_out["route_used"] == "sql"
+        assert ans_out["trace_id"] is not None
+    finally:
+        warehouse.close()
+        vs.close()
+
+

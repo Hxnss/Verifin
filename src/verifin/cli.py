@@ -132,6 +132,14 @@ def cache_clear() -> None:
 
 
 @app.command()
+def mcp() -> None:
+    """Start VeriFin as a Model Context Protocol (MCP) stdio server for AI clients."""
+    from verifin.mcp_server.server import main as run_mcp
+
+    run_mcp()
+
+
+@app.command()
 def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
     """Start the FastAPI server."""
     uvicorn.run("verifin.api.main:app", host=host, port=port, reload=True)
