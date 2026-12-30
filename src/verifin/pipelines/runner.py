@@ -45,93 +45,94 @@ class PipelineRunResult(BaseModel):
 def materialize_gold_marts_sql(warehouse: FinancialWarehouse) -> None:
     """Materialize Silver & Gold Medallion views/tables directly in DuckDB (dbt-equivalent SQL)."""
     conn = warehouse.connection
-    conn.execute(
-        """
-        CREATE OR REPLACE VIEW stg_financial_metrics AS
-        SELECT
-            UPPER(TRIM(f.company)) AS company,
-            COALESCE(TRIM(d.company_name), TRIM(f.company_name)) AS company_name,
-            COALESCE(TRIM(d.sector), 'Other') AS sector,
-            COALESCE(UPPER(TRIM(d.exchange)), 'UNKNOWN') AS exchange,
-            CAST(f.fiscal_year AS INTEGER) AS fiscal_year,
-            UPPER(TRIM(f.fiscal_period)) AS fiscal_period,
-            LOWER(TRIM(f.metric_name)) AS metric_name,
-            CAST(f.value AS DOUBLE) AS metric_value,
-            UPPER(TRIM(f.unit)) AS unit,
-            f.source_doc,
-            f.source_page
-        FROM main.financial_metrics AS f
-        LEFT JOIN main.dim_companies AS d
-            ON UPPER(TRIM(f.company)) = UPPER(TRIM(d.company))
-        WHERE f.value IS NOT NULL;
-        """
-    )
-    conn.execute(
-        """
-        CREATE OR REPLACE TABLE mart_financial_ratios AS
-        WITH pivoted AS (
+    with warehouse.lock:
+        conn.execute(
+            """
+            CREATE OR REPLACE VIEW stg_financial_metrics AS
+            SELECT
+                UPPER(TRIM(f.company)) AS company,
+                COALESCE(TRIM(d.company_name), TRIM(f.company_name)) AS company_name,
+                COALESCE(TRIM(d.sector), 'Other') AS sector,
+                COALESCE(UPPER(TRIM(d.exchange)), 'UNKNOWN') AS exchange,
+                CAST(f.fiscal_year AS INTEGER) AS fiscal_year,
+                UPPER(TRIM(f.fiscal_period)) AS fiscal_period,
+                LOWER(TRIM(f.metric_name)) AS metric_name,
+                CAST(f.value AS DOUBLE) AS metric_value,
+                UPPER(TRIM(f.unit)) AS unit,
+                f.source_doc,
+                f.source_page
+            FROM main.financial_metrics AS f
+            LEFT JOIN main.dim_companies AS d
+                ON UPPER(TRIM(f.company)) = UPPER(TRIM(d.company))
+            WHERE f.value IS NOT NULL;
+            """
+        )
+        conn.execute(
+            """
+            CREATE OR REPLACE TABLE mart_financial_ratios AS
+            WITH pivoted AS (
+                SELECT
+                    company, company_name, sector, exchange, fiscal_year, unit,
+                    MAX(CASE WHEN metric_name = 'revenue' THEN metric_value END) AS revenue,
+                    MAX(CASE WHEN metric_name = 'operating_income' THEN metric_value END) AS operating_income,
+                    MAX(CASE WHEN metric_name = 'net_income' THEN metric_value END) AS net_income,
+                    MAX(CASE WHEN metric_name = 'total_assets' THEN metric_value END) AS total_assets,
+                    MAX(CASE WHEN metric_name = 'total_liabilities' THEN metric_value END) AS total_liabilities,
+                    MAX(CASE WHEN metric_name = 'stockholders_equity' THEN metric_value END) AS stockholders_equity
+                FROM stg_financial_metrics
+                WHERE fiscal_period = 'FY'
+                GROUP BY company, company_name, sector, exchange, fiscal_year, unit
+            ),
+            with_lag AS (
+                SELECT
+                    *,
+                    LAG(revenue) OVER (PARTITION BY company, unit ORDER BY fiscal_year) AS prev_revenue,
+                    LAG(net_income) OVER (PARTITION BY company, unit ORDER BY fiscal_year) AS prev_net_income
+                FROM pivoted
+            )
             SELECT
                 company, company_name, sector, exchange, fiscal_year, unit,
-                MAX(CASE WHEN metric_name = 'revenue' THEN metric_value END) AS revenue,
-                MAX(CASE WHEN metric_name = 'operating_income' THEN metric_value END) AS operating_income,
-                MAX(CASE WHEN metric_name = 'net_income' THEN metric_value END) AS net_income,
-                MAX(CASE WHEN metric_name = 'total_assets' THEN metric_value END) AS total_assets,
-                MAX(CASE WHEN metric_name = 'total_liabilities' THEN metric_value END) AS total_liabilities,
-                MAX(CASE WHEN metric_name = 'stockholders_equity' THEN metric_value END) AS stockholders_equity
-            FROM stg_financial_metrics
-            WHERE fiscal_period = 'FY'
-            GROUP BY company, company_name, sector, exchange, fiscal_year, unit
-        ),
-        with_lag AS (
-            SELECT
-                *,
-                LAG(revenue) OVER (PARTITION BY company, unit ORDER BY fiscal_year) AS prev_revenue,
-                LAG(net_income) OVER (PARTITION BY company, unit ORDER BY fiscal_year) AS prev_net_income
-            FROM pivoted
+                revenue, operating_income, net_income,
+                total_assets, total_liabilities, stockholders_equity,
+                CASE WHEN revenue IS NOT NULL AND revenue <> 0 AND operating_income IS NOT NULL
+                     THEN ROUND((operating_income / revenue) * 100.0, 2) END AS operating_margin_pct,
+                CASE WHEN revenue IS NOT NULL AND revenue <> 0 AND net_income IS NOT NULL
+                     THEN ROUND((net_income / revenue) * 100.0, 2) END AS net_profit_margin_pct,
+                CASE WHEN stockholders_equity IS NOT NULL AND stockholders_equity <> 0 AND net_income IS NOT NULL
+                     THEN ROUND((net_income / stockholders_equity) * 100.0, 2) END AS roe_pct,
+                CASE WHEN total_assets IS NOT NULL AND total_assets <> 0 AND net_income IS NOT NULL
+                     THEN ROUND((net_income / total_assets) * 100.0, 2) END AS roa_pct,
+                CASE WHEN stockholders_equity IS NOT NULL AND stockholders_equity <> 0 AND total_liabilities IS NOT NULL
+                     THEN ROUND(total_liabilities / stockholders_equity, 2) END AS debt_to_equity_ratio,
+                CASE WHEN prev_revenue IS NOT NULL AND prev_revenue <> 0 AND revenue IS NOT NULL
+                     THEN ROUND(((revenue - prev_revenue) / prev_revenue) * 100.0, 2) END AS revenue_yoy_growth_pct,
+                CASE WHEN prev_net_income IS NOT NULL AND prev_net_income <> 0 AND net_income IS NOT NULL
+                     THEN ROUND(((net_income - prev_net_income) / prev_net_income) * 100.0, 2) END AS net_income_yoy_growth_pct
+            FROM with_lag
+            ORDER BY sector, company, fiscal_year;
+            """
         )
-        SELECT
-            company, company_name, sector, exchange, fiscal_year, unit,
-            revenue, operating_income, net_income,
-            total_assets, total_liabilities, stockholders_equity,
-            CASE WHEN revenue IS NOT NULL AND revenue <> 0 AND operating_income IS NOT NULL
-                 THEN ROUND((operating_income / revenue) * 100.0, 2) END AS operating_margin_pct,
-            CASE WHEN revenue IS NOT NULL AND revenue <> 0 AND net_income IS NOT NULL
-                 THEN ROUND((net_income / revenue) * 100.0, 2) END AS net_profit_margin_pct,
-            CASE WHEN stockholders_equity IS NOT NULL AND stockholders_equity <> 0 AND net_income IS NOT NULL
-                 THEN ROUND((net_income / stockholders_equity) * 100.0, 2) END AS roe_pct,
-            CASE WHEN total_assets IS NOT NULL AND total_assets <> 0 AND net_income IS NOT NULL
-                 THEN ROUND((net_income / total_assets) * 100.0, 2) END AS roa_pct,
-            CASE WHEN stockholders_equity IS NOT NULL AND stockholders_equity <> 0 AND total_liabilities IS NOT NULL
-                 THEN ROUND(total_liabilities / stockholders_equity, 2) END AS debt_to_equity_ratio,
-            CASE WHEN prev_revenue IS NOT NULL AND prev_revenue <> 0 AND revenue IS NOT NULL
-                 THEN ROUND(((revenue - prev_revenue) / prev_revenue) * 100.0, 2) END AS revenue_yoy_growth_pct,
-            CASE WHEN prev_net_income IS NOT NULL AND prev_net_income <> 0 AND net_income IS NOT NULL
-                 THEN ROUND(((net_income - prev_net_income) / prev_net_income) * 100.0, 2) END AS net_income_yoy_growth_pct
-        FROM with_lag
-        ORDER BY sector, company, fiscal_year;
-        """
-    )
-    conn.execute(
-        """
-        CREATE OR REPLACE TABLE mart_sector_benchmarks AS
-        SELECT
-            sector,
-            exchange,
-            fiscal_year,
-            unit,
-            COUNT(DISTINCT company) AS company_count,
-            ROUND(SUM(revenue), 2) AS total_sector_revenue,
-            ROUND(SUM(net_income), 2) AS total_sector_net_income,
-            ROUND(AVG(operating_margin_pct), 2) AS avg_operating_margin_pct,
-            ROUND(AVG(net_profit_margin_pct), 2) AS avg_net_profit_margin_pct,
-            ROUND(AVG(roe_pct), 2) AS avg_roe_pct,
-            ROUND(AVG(revenue_yoy_growth_pct), 2) AS avg_revenue_yoy_growth_pct,
-            ROUND(AVG(net_income_yoy_growth_pct), 2) AS avg_net_income_yoy_growth_pct
-        FROM mart_financial_ratios
-        GROUP BY sector, exchange, fiscal_year, unit
-        ORDER BY fiscal_year DESC, avg_roe_pct DESC;
-        """
-    )
+        conn.execute(
+            """
+            CREATE OR REPLACE TABLE mart_sector_benchmarks AS
+            SELECT
+                sector,
+                exchange,
+                fiscal_year,
+                unit,
+                COUNT(DISTINCT company) AS company_count,
+                ROUND(SUM(revenue), 2) AS total_sector_revenue,
+                ROUND(SUM(net_income), 2) AS total_sector_net_income,
+                ROUND(AVG(operating_margin_pct), 2) AS avg_operating_margin_pct,
+                ROUND(AVG(net_profit_margin_pct), 2) AS avg_net_profit_margin_pct,
+                ROUND(AVG(roe_pct), 2) AS avg_roe_pct,
+                ROUND(AVG(revenue_yoy_growth_pct), 2) AS avg_revenue_yoy_growth_pct,
+                ROUND(AVG(net_income_yoy_growth_pct), 2) AS avg_net_income_yoy_growth_pct
+            FROM mart_financial_ratios
+            GROUP BY sector, exchange, fiscal_year, unit
+            ORDER BY fiscal_year DESC, avg_roe_pct DESC;
+            """
+        )
 
 
 def run_dbt_if_available(dbt_dir: Path, duckdb_path: Path) -> bool:

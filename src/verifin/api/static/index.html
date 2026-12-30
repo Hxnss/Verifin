@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VeriFin Studio — Mesin Riset Keuangan &amp; Regulasi Anti-Halusinasi</title>
+    <meta
+      name="description"
+      content="VeriFin Web Studio: platform Hybrid AI dan Data Engineering dengan Self-Healing Text-to-SQL (DuckDB + dbt), Hybrid RAG bersitasi halaman (Qdrant), Accounting Data Quality Gate, dan Observability Trace Waterfall."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23127359'/%3E%3Ctext x='16' y='22' text-anchor='middle' fill='white' font-family='Georgia,serif' font-size='19' font-weight='600'%3EV%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <!-- Mobile Top Bar -->
+    <header class="mobile-topbar">
+      <div class="brand-mark">
+        <div class="brand-emblem">V</div>
+        <span class="brand-name">VeriFin</span>
+      </div>
+      <button id="mobile-menu-toggle" class="mobile-menu-btn" type="button">Menu</button>
+    </header>
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <div class="app-shell">
+      <!-- Left Institutional Rail -->
+      <aside id="sidebar" class="sidebar" aria-label="Navigasi Utama VeriFin">
+        <div class="brand-block">
+          <div class="brand-mark">
+            <div class="brand-emblem">V</div>
+            <div>
+              <div class="brand-name">VeriFin Studio</div>
+            </div>
+          </div>
+          <p class="brand-tagline">
+            Hybrid AI &amp; Data Engineering untuk riset laporan keuangan terverifikasi.
+          </p>
+        </div>
+
+        <div class="nav-section-label">Ruang Kerja</div>
+        <nav class="nav-list">
+          <button id="nav-overview" class="nav-btn is-active" data-view="overview" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z" /></svg>
+            <span>Ikhtisar &amp; Sistem</span>
+          </button>
+          <button id="nav-research" class="nav-btn" data-view="research" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></svg>
+            <span>AI Research Desk</span>
+          </button>
+          <button id="nav-market" class="nav-btn" data-view="market" type="button">
+            <svg viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="M7 15l4-5 4 3 5-7" /></svg>
+            <span>Market Explorer</span>
+            <span id="nav-company-count" class="nav-pill">—</span>
+          </button>
+          <button id="nav-pipeline" class="nav-btn" data-view="pipeline" type="button">
+            <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" /></svg>
+            <span>Pipeline &amp; Quality</span>
+            <span id="nav-quality-pill" class="nav-pill">—</span>
+          </button>
+          <button id="nav-observability" class="nav-btn" data-view="observability" type="button">
+            <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h14" /></svg>
+            <span>Traces &amp; Evals</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="runtime-meta">
+            <div class="runtime-row">
+              <span>LLM Provider</span>
+              <strong id="sidebar-provider">—</strong>
+            </div>
+            <div class="runtime-row">
+              <span>Model Routing</span>
+              <strong id="sidebar-routing">—</strong>
+            </div>
+            <div class="runtime-row">
+              <span>Semantic Cache</span>
+              <strong id="sidebar-cache">—</strong>
+            </div>
+          </div>
+          <div class="sidebar-links">
+            <a class="sidebar-link" href="/docs" target="_blank" rel="noopener">API Docs</a>
+            <button id="sidebar-refresh-btn" class="sidebar-link" type="button" style="cursor:pointer;">
+              Refresh Data
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="main-content">
+        <!-- ================================================================
+             VIEW 1: OVERVIEW & SYSTEM EXPLAINER ("INI TUH SISTEM APA?")
+             ================================================================ -->
+        <section id="view-overview" class="view-panel is-active">
+          <header class="page-header">
+            <div>
+              <div class="page-kicker">Verified Financial &amp; Regulatory Intelligence Engine</div>
+              <h1 class="page-title">Riset laporan keuangan berbasis AI tanpa halusinasi angka.</h1>
+              <p class="page-subtitle">
+                <strong>VeriFin</strong> adalah platform <em>Hybrid AI &amp; Data Engineering</em> yang memisahkan
+                perhitungan angka ke mesin <strong>SQL deterministik (DuckDB + dbt)</strong> dan pencarian konteks
+                narasi ke <strong>Hybrid RAG (Qdrant)</strong> lengkap dengan sitasi dokumen, validasi neraca akuntansi,
+                dan jejak eksekusi transparan.
+              </p>
+            </div>
+            <div class="header-actions">
+              <button id="cta-open-research" class="btn btn-primary" type="button">
+                Mulai Tanya AI Riset &rarr;
+              </button>
+              <button id="cta-open-market" class="btn" type="button">
+                Jelajahi Saham &amp; Sektor
+              </button>
+            </div>
+          </header>
+
+          <!-- 4 Live KPI Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Emiten Terindeks</div>
+              <div id="kpi-companies" class="kpi-value">—</div>
+              <div id="kpi-companies-sub" class="kpi-sub">Memuat cakupan bursa &amp; sektor...</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Metrik Terverifikasi</div>
+              <div id="kpi-metrics" class="kpi-value">—</div>
+              <div class="kpi-sub">Tersimpan di DuckDB Star Schema &amp; dbt Gold Marts</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Accounting Quality Gate</div>
+              <div id="kpi-quality" class="kpi-value">—</div>
+              <div id="kpi-quality-sub" class="kpi-sub">Kontrak Assets = Liabilities + Equity</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Semantic Cache</div>
+              <div id="kpi-cache" class="kpi-value">—</div>
+              <div id="kpi-cache-sub" class="kpi-sub">Warm hit p95 ~13,5 ms (0 call LLM)</div>
+            </div>
+          </div>
+
+          <div class="section-stack">
+            <!-- Interactive Architecture Explainer -->
+            <div class="hero-explainer">
+              <div class="surface-header" style="margin-bottom:6px;">
+                <div>
+                  <h2 class="surface-title">Ini Sistem Apa &amp; Bagaimana Cara Kerjanya?</h2>
+                  <p class="surface-desc">
+                    Chatbot PDF biasa sering salah hitung persentase atau mengarang angka. Klik 4 tahap di bawah
+                    untuk melihat bagaimana VeriFin menjamin setiap angka dan kutipan bisa diaudit.
+                  </p>
+                </div>
+              </div>
+
+              <div class="arch-stepper" role="tablist" aria-label="Tahapan Arsitektur VeriFin">
+                <button class="arch-step-btn is-active" data-step="0" type="button">
+                  <div class="arch-step-num">01 · DATA PIPELINE</div>
+                  <div class="arch-step-title">Medallion Star Schema</div>
+                  <div class="arch-step-tech">DuckDB · dbt · SHA-256</div>
+                </button>
+                <button class="arch-step-btn" data-step="1" type="button">
+                  <div class="arch-step-num">02 · DATA CONTRACT</div>
+                  <div class="arch-step-title">Accounting Quality Gate</div>
+                  <div class="arch-step-tech">5 Kontrak · 18 dbt Tests</div>
+                </button>
+                <button class="arch-step-btn" data-step="2" type="button">
+                  <div class="arch-step-num">03 · HYBRID AI AGENT</div>
+                  <div class="arch-step-title">SQL + RAG + Abstention</div>
+                  <div class="arch-step-tech">Self-Healing SQL · Qdrant</div>
+                </button>
+                <button class="arch-step-btn" data-step="3" type="button">
+                  <div class="arch-step-num">04 · PRODUCTION AI</div>
+                  <div class="arch-step-title">Cache, Failover &amp; MCP</div>
+                  <div class="arch-step-tech">Groq &harr; Gemini · Traces</div>
+                </button>
+              </div>
+
+              <div id="arch-detail-panel" class="arch-detail-panel"></div>
+            </div>
+
+            <!-- 3 AI Routing Paths Explained Plainly -->
+            <div class="three-col">
+              <div class="pillar-card">
+                <span class="pillar-tag sql">JALUR 1 · TEXT-TO-SQL</span>
+                <h3>Angka &amp; Rasio Dihitung SQL</h3>
+                <p>
+                  Pertanyaan seperti ROE, Net Profit Margin, pertumbuhan YoY, atau ranking sektor otomatis dieksekusi
+                  ke <strong>DuckDB Read-Only</strong> (blokir DROP/DELETE, auto-repair error SQL) sehingga nol
+                  halusinasi aritmetika.
+                </p>
+              </div>
+              <div class="pillar-card">
+                <span class="pillar-tag rag">JALUR 2 · HYBRID RAG</span>
+                <h3>Narasi &amp; Risiko Bersitasi Halaman</h3>
+                <p>
+                  Pertanyaan kualitatif (strategi transisi hijau, risiko kredit, ekspansi digital) dicari lewat
+                  <strong>Qdrant + FastEmbed</strong> dengan filter emiten/tahun dan menyertakan sumber PDF serta
+                  nomor halaman persis.
+                </p>
+              </div>
+              <div class="pillar-card">
+                <span class="pillar-tag abstain">JALUR 3 · ABSTENTION</span>
+                <h3>Menolak Hal di Luar Domain</h3>
+                <p>
+                  Jika pengguna bertanya di luar data terindeks (misal resep masakan, ramalan harga saham besok),
+                  guardrail langsung menolak secara jujur alih-alih mengarang jawaban.
+                </p>
+              </div>
+            </div>
+
+            <!-- Real Production War Story -->
+            <div class="warstory-callout">
+              <strong>Studi Kasus Nyata Data Engineering: Quality Gate Menangkap Bug USD 62,25 Miliar di SEC EDGAR</strong>
+              <p>
+                Saat data publik 10-K SEC EDGAR (<code>AAPL</code>, <code>MSFT</code>, <code>NVDA</code>) pertama kali
+                diuji oleh <em>Accounting Quality Gate</em>, pipeline otomatis berhenti setelah menemukan
+                <strong>11 pelanggaran neraca</strong> (<code>Assets &ne; Liabilities + Equity</code>) akibat tag
+                komparatif XBRL tahun sebelumnya yang menempel pada <code>fy=2025</code>. Perbaikan deterministik
+                berbasis tanggal <code>(end_date, -tag_priority, filed_date)</code> menurunkan pelanggaran dari
+                <strong>11 &rarr; 0 (5/5 PASS)</strong>.
+              </p>
+            </div>
+
+            <!-- Indexed Universe Chips -->
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h2 class="surface-title">Emiten Aktif di Warehouse Saat Ini</h2>
+                  <p class="surface-desc">
+                    Klik salah satu emiten di bawah untuk langsung membuka analisis rasio &amp; tren multi-tahun di Market Explorer.
+                  </p>
+                </div>
+                <button id="overview-seed-btn" class="btn btn-sm" type="button">
+                  Sinkronkan Pipeline
+                </button>
+              </div>
+              <div id="overview-ticker-chips" class="ticker-chip-grid">
+                <span class="kpi-sub">Memuat daftar emiten...</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 2: AI RESEARCH DESK
+             ================================================================ -->
+        <section id="view-research" class="view-panel">
+          <header class="page-header">
+            <div>
+              <div class="page-kicker">Dual-Path Anti-Hallucination Assistant</div>
+              <h2 class="page-title">AI Research Desk</h2>
+              <p class="page-subtitle">
+                Ajukan pertanyaan perbandingan rasio, tren multi-tahun, atau analisis narasi strategi. Setiap jawaban
+                menampilkan jalur eksekusi, SQL transparan, tabel hasil, dan sitasi dokumen asli.
+              </p>
+            </div>
+          </header>
+
+          <div class="section-stack">
+            <div class="surface query-box">
+              <form id="research-form" class="query-input-row">
+                <input
+                  id="question-input"
+                  class="text-input query-input"
+                  type="text"
+                  placeholder="Contoh: Bandingkan ROE dan Net Profit Margin BBCA, BBRI, BMRI, dan BBNI di tahun 2024..."
+                  autocomplete="off"
+                  required
+                />
+                <button id="ask-submit-btn" class="btn btn-primary" type="submit">
+                  Analisis Sekarang
+                </button>
+              </form>
+
+              <div class="query-controls">
+                <div class="preset-strip" id="preset-strip">
+                  <button
+                    class="preset-btn"
+                    type="button"
+                    data-question="Bandingkan ROE dan Net Profit Margin BBCA, BBRI, BMRI, dan BBNI di tahun 2024."
+                  >
+                    Big 4 Bank ROE &amp; Margin
+                  </button>
+                  <button
+                    class="preset-btn"
+                    type="button"
+                    data-question="Sektor mana di BEI yang memiliki rata-rata ROE dan Net Profit Margin tertinggi pada 2024?"
+                  >
+                    Ranking Sektor BEI 2024
+                  </button>
+                  <button
+                    class="preset-btn"
+                    type="button"
+                    data-question="Bagaimana tren revenue dan net income ADRO dari 2022 ke 2024, dan apa strategi transisi hijaunya?"
+                  >
+                    Hybrid: Tren &amp; Strategi ADRO
+                  </button>
+                  <button
+                    class="preset-btn"
+                    type="button"
+                    data-question="Bandingkan revenue dan net income TLKM dan ASII pada 2024 serta jelaskan risiko utama keduanya."
+                  >
+                    Hybrid: TLKM vs ASII
+                  </button>
+                  <button
+                    class="preset-btn"
+                    type="button"
+                    data-question="Berikan resep rendang daging khas Padang yang empuk."
+                  >
+                    Tes Abstention Guardrail
+                  </button>
+                </div>
+
+                <label class="toggle-label">
+                  <input id="use-cache-toggle" type="checkbox" checked />
+                  <span>Gunakan Semantic Cache</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Result Workspace -->
+            <div id="research-result-area" class="research-split" style="display:none;">
+              <!-- Left: Verified Answer -->
+              <div class="surface">
+                <div class="surface-header" style="margin-bottom:12px;">
+                  <div>
+                    <h3 class="surface-title">Jawaban Terverifikasi</h3>
+                    <p id="result-question-echo" class="surface-desc"></p>
+                  </div>
+                </div>
+                <div id="result-meta-strip" class="meta-strip"></div>
+                <div id="result-abstain-banner" class="abstain-notice" style="display:none;">
+                  Abstention Guardrail aktif — pertanyaan berada di luar data keuangan/regulasi yang terindeks.
+                </div>
+                <div id="result-answer-body" class="answer-prose"></div>
+              </div>
+
+              <!-- Right: Audit Trail (SQL + Table + Citations + Mini Latency) -->
+              <div class="section-stack" style="gap:16px;">
+                <div id="result-sql-card" class="surface" style="display:none;">
+                  <div class="surface-header" style="margin-bottom:12px;">
+                    <div>
+                      <h3 class="surface-title">Bukti SQL &amp; Tabel Warehouse</h3>
+                      <p class="surface-desc">Dieksekusi Read-Only langsung pada DuckDB Gold Marts.</p>
+                    </div>
+                  </div>
+                  <div class="code-block-wrap">
+                    <div class="code-block-head">
+                      <span>DuckDB Read-Only SQL</span>
+                      <button id="copy-sql-btn" class="copy-btn" type="button">Salin SQL</button>
+                    </div>
+                    <pre id="result-sql-code" class="code-pre"></pre>
+                  </div>
+                  <div id="result-sql-table-wrap" class="table-scroll" style="margin-top:14px;"></div>
+                </div>
+
+                <div class="surface">
+                  <div class="surface-header" style="margin-bottom:12px;">
+                    <div>
+                      <h3 class="surface-title">Sitasi Sumber Dokumen</h3>
+                      <p class="surface-desc">Provenance dokumen laporan tahunan / filing resmi.</p>
+                    </div>
+                  </div>
+                  <div id="result-citations" class="citation-list"></div>
+                </div>
+
+                <div id="result-spans-card" class="surface" style="display:none;">
+                  <div class="surface-header" style="margin-bottom:12px;">
+                    <div>
+                      <h3 class="surface-title">Rincian Latensi Eksekusi</h3>
+                      <p class="surface-desc">Waktu tiap langkah pada agent pipeline.</p>
+                    </div>
+                  </div>
+                  <div id="result-mini-spans" class="waterfall-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Session History -->
+            <div id="research-history-card" class="surface" style="display:none;">
+              <div class="surface-header" style="margin-bottom:12px;">
+                <div>
+                  <h3 class="surface-title">Riwayat Pertanyaan Sesi Ini</h3>
+                  <p class="surface-desc">Klik untuk meninjau ulang jawaban dan bukti SQL sebelumnya.</p>
+                </div>
+              </div>
+              <div id="research-history-list" class="history-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 3: MARKET EXPLORER (INSIGHTFUL MULTI-SECTOR ANALYTICS)
+             ================================================================ -->
+        <section id="view-market" class="view-panel">
+          <header class="page-header">
+            <div>
+              <div class="page-kicker">Gold Mart Analytics · Multi-Sector &amp; Global</div>
+              <h2 class="page-title">Market Explorer</h2>
+              <p class="page-subtitle">
+                Bandingkan profitabilitas, margin, pertumbuhan laba YoY, dan struktur modal dari tabel
+                <code>mart_financial_ratios</code> &amp; <code>mart_sector_benchmarks</code>. Klik bar atau titik
+                saham mana pun untuk membedah tren multi-tahunnya.
+              </p>
+            </div>
+          </header>
+
+          <div class="section-stack">
+            <!-- Filter Bar -->
+            <div class="filter-bar">
+              <div class="filter-group">
+                <span class="filter-label">Filter</span>
+                <select id="filter-year" class="select-input" aria-label="Pilih Tahun Fiskal"></select>
+                <select id="filter-exchange" class="select-input" aria-label="Pilih Bursa">
+                  <option value="ALL">Semua Bursa</option>
+                  <option value="IDX">IDX (BEI — IDR Triliun)</option>
+                  <option value="US">US SEC (NASDAQ/NYSE — USD)</option>
+                </select>
+                <select id="filter-sector" class="select-input" aria-label="Pilih Sektor">
+                  <option value="ALL">Semua Sektor</option>
+                </select>
+              </div>
+
+              <div class="metric-tabs" id="metric-tabs" role="tablist" aria-label="Pilih Metrik Perbandingan">
+                <button class="metric-tab-btn is-active" data-metric="roe_pct" type="button">ROE (%)</button>
+                <button class="metric-tab-btn" data-metric="net_profit_margin_pct" type="button">Net Margin (%)</button>
+                <button class="metric-tab-btn" data-metric="net_income_yoy_growth_pct" type="button">YoY Profit (%)</button>
+                <button class="metric-tab-btn" data-metric="debt_to_equity_ratio" type="button">DER (x)</button>
+                <button class="metric-tab-btn" data-metric="revenue" type="button">Revenue</button>
+              </div>
+            </div>
+
+            <!-- Auto-Generated Insights Strip -->
+            <div id="market-insights-strip" class="insight-strip"></div>
+
+            <!-- 2 Main Interactive SVG Charts -->
+            <div class="two-col">
+              <div class="surface">
+                <div class="surface-header">
+                  <div>
+                    <h3 id="ranked-chart-title" class="surface-title">Peringkat Emiten berdasarkan ROE (%)</h3>
+                    <p id="ranked-chart-subtitle" class="surface-desc">
+                      Klik salah satu emiten untuk membuka bedah tren multi-tahun di bawah.
+                    </p>
+                  </div>
+                  <div class="chart-legend">
+                    <span><span class="legend-dot" style="background:#127359;"></span>IDX</span>
+                    <span><span class="legend-dot" style="background:#21538D;"></span>US SEC</span>
+                  </div>
+                </div>
+                <div id="ranked-bar-chart" class="chart-host"></div>
+              </div>
+
+              <div class="surface">
+                <div class="surface-header">
+                  <div>
+                    <h3 class="surface-title">Profitability Matrix: Net Margin vs ROE</h3>
+                    <p class="surface-desc">
+                      Kuadran kanan atas menunjukkan emiten paling efisien &amp; bermargin tebal di atas rata-rata.
+                    </p>
+                  </div>
+                </div>
+                <div id="scatter-matrix-chart" class="chart-host"></div>
+              </div>
+            </div>
+
+            <!-- Company Deep-Dive Panel -->
+            <div id="company-deepdive-card" class="surface">
+              <div class="surface-header">
+                <div>
+                  <div class="page-kicker" id="deepdive-kicker">Company Deep-Dive</div>
+                  <h3 id="deepdive-title" class="surface-title">Pilih emiten pada grafik atau tabel</h3>
+                  <p id="deepdive-subtitle" class="surface-desc"></p>
+                </div>
+                <button id="deepdive-ask-ai-btn" class="btn btn-primary btn-sm" type="button">
+                  Analisis Saham Ini dengan AI &rarr;
+                </button>
+              </div>
+              <div id="deepdive-content" class="deepdive-grid"></div>
+            </div>
+
+            <!-- Complete Ratios Table & Sector Benchmarks (Full-Width for Crisp Tabular Readability) -->
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Tabel Rasio Keuangan (Gold Mart)</h3>
+                  <p class="surface-desc">Klik baris emiten untuk memperbarui Company Deep-Dive di atas.</p>
+                </div>
+              </div>
+              <div id="market-ratios-table" class="table-scroll"></div>
+            </div>
+
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Benchmark Lintas Sektor</h3>
+                  <p class="surface-desc">Agregasi <code>mart_sector_benchmarks</code> per sektor, bursa, &amp; tahun fiskal.</p>
+                </div>
+              </div>
+              <div id="market-sectors-table" class="table-scroll"></div>
+            </div>
+
+            <!-- Live SEC EDGAR 1-Click Ingest Bar -->
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Tambah Saham Global Live dari SEC EDGAR (Gratis Tanpa API Key)</h3>
+                  <p class="surface-desc">
+                    Tarik laporan tahunan 10-K resmi langsung dari <code>data.sec.gov</code> dengan parser anti-bentrok
+                    periode komparatif, lalu otomatis segarkan Gold Marts.
+                  </p>
+                </div>
+              </div>
+              <div id="sec-ingest-chips" class="ticker-chip-grid"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 4: PIPELINE & DATA QUALITY GATE
+             ================================================================ -->
+        <section id="view-pipeline" class="view-panel">
+          <header class="page-header">
+            <div>
+              <div class="page-kicker">AI-Ready Data Engineering · DuckDB + dbt + Dagster</div>
+              <h2 class="page-title">Data Pipeline &amp; Quality Gate</h2>
+              <p class="page-subtitle">
+                Setiap data baru melewati SHA-256 deduplication manifest dan 5 kontrak kualitas akuntansi sebelum
+                diizinkan masuk ke Vector Database Qdrant.
+              </p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-run-pipeline" class="btn btn-primary" type="button">
+                Jalankan Idempotent Pipeline
+              </button>
+              <button id="btn-run-quality" class="btn" type="button">
+                Uji Quality Gate
+              </button>
+              <button id="btn-clear-cache" class="btn" type="button">
+                Bersihkan Cache
+              </button>
+            </div>
+          </header>
+
+          <div class="section-stack">
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">5 Kontrak Accounting Data Quality Gate</h3>
+                  <p id="quality-summary-desc" class="surface-desc">Memuat hasil pemeriksaan terakhir...</p>
+                </div>
+                <span id="quality-overall-badge" class="status-badge pass">—</span>
+              </div>
+              <div id="quality-contracts-list" class="contract-list"></div>
+            </div>
+
+            <div class="two-col">
+              <div class="surface">
+                <div class="surface-header">
+                  <div>
+                    <h3 class="surface-title">SHA-256 Idempotent Ingestion Manifest</h3>
+                    <p class="surface-desc">
+                      Mencegah duplikasi parsing &amp; embedding jika hash file/seed tidak berubah.
+                    </p>
+                  </div>
+                </div>
+                <div id="manifest-table-wrap" class="table-scroll"></div>
+              </div>
+
+              <div class="surface">
+                <div class="surface-header">
+                  <div>
+                    <h3 class="surface-title">DuckDB Star Schema &amp; Gold Marts</h3>
+                    <p class="surface-desc">Skema tabel yang otomatis diiklankan ke Text-to-SQL Agent.</p>
+                  </div>
+                </div>
+                <div class="code-block-wrap">
+                  <div class="code-block-head"><span>Warehouse Schema Inspector</span></div>
+                  <pre id="schema-summary-pre" class="code-pre"></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 5: OBSERVABILITY & BENCHMARKS
+             ================================================================ -->
+        <section id="view-observability" class="view-panel">
+          <header class="page-header">
+            <div>
+              <div class="page-kicker">Production AI Engineering · Latency &amp; Accuracy</div>
+              <h2 class="page-title">Observability &amp; Eval Benchmarks</h2>
+              <p class="page-subtitle">
+                Inspeksi latensi langkah demi langkah (<em>trace waterfall</em>) dari setiap query dan pantau
+                progres akurasi <em>Golden Evaluation Suite</em> serta percepatan Semantic Cache.
+              </p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-refresh-traces" class="btn" type="button">Muat Ulang Traces</button>
+            </div>
+          </header>
+
+          <div class="section-stack">
+            <!-- Trace Waterfall -->
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Step-by-Step Trace Waterfall</h3>
+                  <p class="surface-desc">
+                    Ditarik langsung dari <code>data/traces/traces.jsonl</code> via <code>GET /traces</code>.
+                  </p>
+                </div>
+              </div>
+              <div id="trace-explorer-host" class="trace-layout">
+                <div id="trace-list" class="trace-list"></div>
+                <div id="trace-detail" class="empty-state">
+                  Belum ada trace tercatat. Kirim satu pertanyaan di AI Research Desk untuk melihat waterfall-nya.
+                </div>
+              </div>
+            </div>
+
+            <!-- Eval Milestones & Latest Benchmark Report -->
+            <div class="two-col">
+              <div class="surface">
+                <div class="surface-header">
+                  <div>
+                    <h3 class="surface-title">Progres Iterasi Golden Eval</h3>
+                    <p class="surface-desc">
+                      Peningkatan akurasi terukur dari baseline awal hingga produksi.
+                    </p>
+                  </div>
+                </div>
+                <div id="eval-milestones-host"></div>
+              </div>
+
+              <div class="surface">
+                <div class="surface-header">
+                  <div>
+                    <h3 class="surface-title">Laporan Eval &amp; Cache Terbaru</h3>
+                    <p id="eval-latest-file" class="surface-desc">
+                      Jalankan <code>python evals/run_eval.py --benchmark-cache</code> untuk memperbarui.
+                    </p>
+                  </div>
+                </div>
+                <div id="eval-latest-content"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Global Floating Tooltip & Toast -->
+    <div id="chart-tooltip" class="chart-tooltip" role="tooltip"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script src="/static/charts.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

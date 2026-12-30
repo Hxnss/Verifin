@@ -329,3 +329,66 @@ def test_sec_xbrl_parser_ignores_comparative_prior_years_and_passes_quality_gate
     finally:
         warehouse.close()
 
+
+def test_web_studio_api_endpoints_and_static_assets():
+    from fastapi.testclient import TestClient
+
+    from verifin.agent.orchestrator import VeriFinAgent
+    from verifin.api import main as api_main
+
+    cfg = Settings(qdrant_mode="memory", enable_semantic_cache=True)
+    wh = FinancialWarehouse(db_path=":memory:")
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    try:
+        wh.upsert_companies(get_sample_companies())
+        wh.upsert_metrics(get_sample_metrics())
+        materialize_gold_marts_sql(wh)
+
+        api_main.state.warehouse = wh
+        api_main.state.vector_store = vs
+        api_main.state.agent = VeriFinAgent(warehouse=wh, vector_store=vs, cfg=cfg)
+
+        client = TestClient(api_main.app)
+
+        home = client.get("/")
+        assert home.status_code == 200
+        assert "VeriFin Studio" in home.text
+
+        css = client.get("/static/styles.css")
+        assert css.status_code == 200
+        assert "--accent-primary" in css.text
+
+        ov = client.get("/api/overview").json()
+        assert ov["counts"]["companies"] == 8
+        assert ov["counts"]["metrics_rows"] == 144
+        assert ov["quality_gate"]["passed"] is True
+        assert len(ov["supported_sec_tickers"]) == 12
+
+        mkt = client.get("/api/market/ratios").json()
+        assert len(mkt["ratios"]) == 24
+        assert len(mkt["sectors"]) == 15
+        assert 2024 in mkt["available_years"]
+
+        ev = client.get("/api/evals/latest").json()
+        assert len(ev["milestones"]) == 3
+
+        # Concurrent parallel startup requests (simulates browser Promise.all across threadpool)
+        from concurrent.futures import ThreadPoolExecutor
+
+        urls = [
+            "/api/overview",
+            "/api/market/ratios",
+            "/api/manifest",
+            "/api/overview",
+            "/api/market/ratios",
+        ]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            responses = list(pool.map(lambda u: client.get(u), urls))
+        assert all(r.status_code == 200 for r in responses)
+        assert responses[0].json()["counts"]["metrics_rows"] == 144
+        assert len(responses[1].json()["sectors"]) == 15
+    finally:
+        wh.close()
+        vs.close()
+
+
