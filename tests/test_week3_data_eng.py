@@ -352,11 +352,11 @@ def test_web_studio_api_endpoints_and_static_assets():
 
         home = client.get("/")
         assert home.status_code == 200
-        assert "VeriFin Studio" in home.text
+        assert "Ringkasan VeriFin" in home.text
 
         css = client.get("/static/styles.css")
         assert css.status_code == 200
-        assert "--accent-primary" in css.text
+        assert "--accent-emerald" in css.text
 
         ov = client.get("/api/overview").json()
         assert ov["counts"]["companies"] == 8

@@ -1,23 +1,44 @@
 /* ==========================================================================
-   VeriFin Zero-Dependency Retina SVG Interactive Charts
-   Works 100% offline/online with crisp typography, hover tooltips & click hooks
+   VeriFin Dark Terminal SVG Charting Engine (Zero External Dependencies)
+   Institutional Emerald (IDX) + Warm Terminal Brass (US SEC) on Carbon Dark
    ========================================================================== */
 
 (function (global) {
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const COLORS = {
-    idx: '#127359',
-    idxHover: '#0d5743',
-    us: '#21538D',
-    usHover: '#173e6b',
-    neg: '#B52222',
-    grid: '#E6E2D8',
-    axis: '#C7C1B5',
-    ink: '#151B23',
-    muted: '#6E7784',
-    sub: '#545E6B',
+    idx: '#22B588',
+    us: '#D9A441',
+    neg: '#E05252',
+    grid: 'rgba(255, 255, 255, 0.065)',
+    axis: 'rgba(255, 255, 255, 0.18)',
+    ink: '#ECEFF4',
+    sub: '#98A2B3',
+    muted: '#667085',
+    selectedRow: 'rgba(34, 181, 136, 0.11)',
+    quadrant: 'rgba(34, 181, 136, 0.065)',
+    dotStroke: '#14181F',
   };
+
+  const SHORT_SECTOR_MAP = {
+    Telecommunications: 'Telecom',
+    'Automotive & Industrial': 'Automotive',
+    'Automotive & EV': 'EV & Auto',
+    'Semiconductors & AI': 'Semiconductors',
+    'E-Commerce & Cloud': 'E-Commerce',
+    'Financial Services': 'FinTech',
+    'Consumer Goods': 'Consumer Goods',
+    'Consumer Retail': 'Retail',
+    'Energy & Mining': 'Energy & Mining',
+    Banking: 'Banking',
+    Technology: 'Technology',
+  };
+
+  function shortSectorLabel(sector) {
+    const raw = String(sector || '').trim();
+    if (SHORT_SECTOR_MAP[raw]) return SHORT_SECTOR_MAP[raw];
+    return raw.length > 15 ? `${raw.slice(0, 14)}…` : raw;
+  }
 
   function el(tag, attrs = {}, text = null) {
     const node = document.createElementNS(SVG_NS, tag);
@@ -81,28 +102,8 @@
     tooltipEl.classList.remove('is-visible');
   }
 
-  const SHORT_SECTOR_MAP = {
-    Telecommunications: 'Telecom',
-    'Automotive & Industrial': 'Automotive',
-    'Automotive & EV': 'EV & Auto',
-    'Semiconductors & AI': 'Semiconductors',
-    'E-Commerce & Cloud': 'E-Commerce',
-    'Financial Services': 'FinTech',
-    'Consumer Goods': 'Consumer Goods',
-    'Consumer Retail': 'Retail',
-    'Energy & Mining': 'Energy & Mining',
-    Banking: 'Banking',
-    Technology: 'Technology',
-  };
-
-  function shortSectorLabel(sector) {
-    const raw = String(sector || '').trim();
-    if (SHORT_SECTOR_MAP[raw]) return SHORT_SECTOR_MAP[raw];
-    return raw.length > 15 ? `${raw.slice(0, 14)}…` : raw;
-  }
-
   /**
-   * 1. Ranked Horizontal Bar Chart (supports negative values like YoY contractions)
+   * 1. Ranked Horizontal Bar Chart
    */
   function renderRankedBarChart(container, rows, options) {
     const { metricKey, tooltipEl, onSelectCompany, selectedCompany } = options;
@@ -113,12 +114,12 @@
       .sort((a, b) => Number(b[metricKey]) - Number(a[metricKey]));
 
     if (!valid.length) {
-      container.innerHTML = '<div class="empty-state">Tidak ada data metrik yang tersedia untuk filter ini.</div>';
+      container.innerHTML = '<div class="empty-state">Tidak ada data untuk filter yang dipilih.</div>';
       return;
     }
 
     const rowHeight = 36;
-    const padTop = 14;
+    const padTop = 12;
     const padBottom = 26;
     const padLeft = 118;
     const padRight = 96;
@@ -136,10 +137,9 @@
     const svg = el('svg', {
       viewBox: `0 0 ${width} ${height}`,
       role: 'img',
-      'aria-label': `Ranked bar chart for ${metricKey}`,
+      'aria-label': `Grafik peringkat ${metricKey}`,
     });
 
-    // Subtle vertical gridlines (4 steps)
     const steps = 4;
     for (let i = 0; i <= steps; i++) {
       const v = minVal + (span * i) / steps;
@@ -151,7 +151,7 @@
           x2: x,
           y2: height - padBottom,
           stroke: v === 0 ? COLORS.axis : COLORS.grid,
-          'stroke-width': v === 0 ? 1.4 : 1,
+          'stroke-width': v === 0 ? 1.2 : 1,
           'stroke-dasharray': v === 0 ? '' : '3 3',
         })
       );
@@ -182,7 +182,7 @@
     valid.forEach((row, idx) => {
       const val = Number(row[metricKey]);
       const yCenter = padTop + idx * rowHeight + rowHeight / 2;
-      const barH = 20;
+      const barH = 19;
       const barY = yCenter - barH / 2;
       const x1 = Math.min(zeroX, xOf(val));
       const barW = Math.max(3, Math.abs(xOf(val) - zeroX));
@@ -200,13 +200,12 @@
             y: yCenter - rowHeight / 2 + 2,
             width: width - 4,
             height: rowHeight - 4,
-            rx: 6,
-            fill: 'rgba(18, 115, 89, 0.08)',
+            rx: 5,
+            fill: COLORS.selectedRow,
           })
         );
       }
 
-      // Company ticker + sector
       g.appendChild(
         el(
           'text',
@@ -215,7 +214,7 @@
             y: yCenter - 2,
             'text-anchor': 'end',
             fill: COLORS.ink,
-            'font-size': 12.5,
+            'font-size': 12.2,
             'font-weight': 700,
             'font-family': 'JetBrains Mono, monospace',
           },
@@ -231,25 +230,23 @@
             'text-anchor': 'end',
             fill: COLORS.muted,
             'font-size': 9.8,
-            'font-family': 'Plus Jakarta Sans, sans-serif',
+            'font-family': 'Inter, sans-serif',
           },
           shortSectorLabel(row.sector)
         )
       );
 
-      // Value bar
       const rect = el('rect', {
         x: x1,
         y: barY,
         width: barW,
         height: barH,
-        rx: 4,
+        rx: 3,
         fill,
-        opacity: isSelected ? 1 : 0.9,
+        opacity: isSelected ? 1 : 0.88,
       });
       g.appendChild(rect);
 
-      // Label at end of bar
       const formatted = formatMetricValue(val, metricKey, row.currency);
       const labelX = val >= 0 ? x1 + barW + 8 : x1 - 8;
       const anchor = val >= 0 ? 'start' : 'end';
@@ -271,13 +268,12 @@
 
       const tipHtml = `
         <strong>${row.company}</strong> — ${row.company_name}<br/>
-        <span style="opacity:.78">${row.sector} · ${row.exchange} · FY${row.fiscal_year}</span><br/>
-        Nilai: <strong>${formatted}</strong><br/>
+        <span style="color:#98A2B3">${row.sector} · ${row.exchange} · FY${row.fiscal_year}</span><br/>
+        Nilai: <strong style="color:${fill}">${formatted}</strong><br/>
         ROE: ${formatMetricValue(row.roe_pct, 'roe_pct')} · NPM: ${formatMetricValue(
         row.net_profit_margin_pct,
         'net_profit_margin_pct'
-      )}<br/>
-        <span style="opacity:.7;font-size:11px">Klik untuk lihat detail multi-tahun</span>
+      )}
       `;
 
       g.addEventListener('mouseenter', (evt) => {
@@ -286,7 +282,7 @@
       });
       g.addEventListener('mousemove', (evt) => moveTooltip(tooltipEl, evt));
       g.addEventListener('mouseleave', () => {
-        rect.setAttribute('opacity', isSelected ? '1' : '0.9');
+        rect.setAttribute('opacity', isSelected ? '1' : '0.88');
         hideTooltip(tooltipEl);
       });
       g.addEventListener('click', () => {
@@ -300,7 +296,7 @@
   }
 
   /**
-   * 2. Profitability Matrix Scatter Plot (Net Profit Margin % vs ROE %)
+   * 2. Sebaran Profitabilitas (Net Profit Margin % vs ROE %)
    */
   function renderScatterMatrix(container, rows, options) {
     const { tooltipEl, onSelectCompany, selectedCompany } = options;
@@ -315,15 +311,15 @@
     );
 
     if (!valid.length) {
-      container.innerHTML = '<div class="empty-state">Belum ada data rasio ROE & Margin untuk ditampilkan.</div>';
+      container.innerHTML = '<div class="empty-state">Data ROE dan Net Margin belum tersedia.</div>';
       return;
     }
 
     const width = 560;
-    const height = 320;
+    const height = 315;
     const padLeft = 56;
     const padRight = 28;
-    const padTop = 26;
+    const padTop = 24;
     const padBottom = 46;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
@@ -346,10 +342,9 @@
     const svg = el('svg', {
       viewBox: `0 0 ${width} ${height}`,
       role: 'img',
-      'aria-label': 'Profitability Matrix Scatter Plot: Net Profit Margin vs ROE',
+      'aria-label': 'Sebaran Net Profit Margin vs ROE',
     });
 
-    // Subtle quadrant highlight (Top-Right Leaders)
     const cx = xOf(avgX);
     const cy = yOf(avgY);
     svg.appendChild(
@@ -358,11 +353,10 @@
         y: padTop,
         width: Math.max(0, padLeft + plotW - cx),
         height: Math.max(0, cy - padTop),
-        fill: 'rgba(18, 115, 89, 0.055)',
+        fill: COLORS.quadrant,
       })
     );
 
-    // Gridlines
     for (let i = 0; i <= 4; i++) {
       const gx = minX + (spanX * i) / 4;
       const px = xOf(gx);
@@ -405,7 +399,6 @@
       );
     }
 
-    // Average crosshairs
     svg.appendChild(
       el('line', {
         x1: cx,
@@ -435,15 +428,14 @@
           y: padTop + 14,
           'text-anchor': 'end',
           fill: COLORS.idx,
-          'font-size': 10,
-          'font-weight': 700,
-          'font-family': 'Plus Jakarta Sans, sans-serif',
+          'font-size': 9.8,
+          'font-weight': 600,
+          'font-family': 'JetBrains Mono, monospace',
         },
-        'HIGH MARGIN + HIGH ROE LEADERS'
+        'DI ATAS RATA-RATA'
       )
     );
 
-    // Axis titles
     svg.appendChild(
       el(
         'text',
@@ -452,8 +444,8 @@
           y: height - 8,
           'text-anchor': 'middle',
           fill: COLORS.sub,
-          'font-size': 11.5,
-          'font-weight': 600,
+          'font-size': 11,
+          'font-weight': 500,
         },
         'Net Profit Margin (%)'
       )
@@ -466,15 +458,14 @@
           y: padTop + plotH / 2,
           'text-anchor': 'middle',
           fill: COLORS.sub,
-          'font-size': 11.5,
-          'font-weight': 600,
+          'font-size': 11,
+          'font-weight': 500,
           transform: `rotate(-90 15 ${padTop + plotH / 2})`,
         },
-        'Return on Equity — ROE (%)'
+        'Return on Equity (%)'
       )
     );
 
-    // Data points
     valid.forEach((row) => {
       const x = xOf(Number(row.net_profit_margin_pct));
       const y = yOf(Number(row.roe_pct));
@@ -489,11 +480,11 @@
           el('circle', {
             cx: x,
             cy: y,
-            r: 12,
+            r: 11.5,
             fill: 'none',
             stroke: color,
-            'stroke-width': 2,
-            opacity: 0.45,
+            'stroke-width': 1.6,
+            opacity: 0.65,
           })
         );
       }
@@ -501,9 +492,9 @@
       const dot = el('circle', {
         cx: x,
         cy: y,
-        r: isSelected ? 7.5 : 6,
+        r: isSelected ? 6.8 : 5.5,
         fill: color,
-        stroke: '#ffffff',
+        stroke: COLORS.dotStroke,
         'stroke-width': 1.8,
       });
       g.appendChild(dot);
@@ -528,19 +519,19 @@
 
       const tipHtml = `
         <strong>${row.company}</strong> — ${row.company_name}<br/>
-        <span style="opacity:.78">${row.sector} · ${row.exchange}</span><br/>
-        Net Profit Margin: <strong>${Number(row.net_profit_margin_pct).toFixed(2)}%</strong><br/>
+        <span style="color:#98A2B3">${row.sector} · ${row.exchange}</span><br/>
+        Net Margin: <strong>${Number(row.net_profit_margin_pct).toFixed(2)}%</strong><br/>
         ROE: <strong>${Number(row.roe_pct).toFixed(2)}%</strong><br/>
         DER: ${formatMetricValue(row.debt_to_equity_ratio, 'debt_to_equity_ratio')}
       `;
 
       g.addEventListener('mouseenter', (evt) => {
-        dot.setAttribute('r', '8.5');
+        dot.setAttribute('r', '8');
         showTooltip(tooltipEl, evt, tipHtml);
       });
       g.addEventListener('mousemove', (evt) => moveTooltip(tooltipEl, evt));
       g.addEventListener('mouseleave', () => {
-        dot.setAttribute('r', isSelected ? '7.5' : '6');
+        dot.setAttribute('r', isSelected ? '6.8' : '5.5');
         hideTooltip(tooltipEl);
       });
       g.addEventListener('click', () => {
@@ -554,7 +545,7 @@
   }
 
   /**
-   * 3. Multi-Year Company Revenue vs Net Income Grouped Bar Chart
+   * 3. Multi-Year Revenue vs Net Income Bar Chart
    */
   function renderCompanyTrendChart(container, companyRows, options) {
     const { tooltipEl } = options;
@@ -568,10 +559,10 @@
 
     const currency = sorted[0].currency || 'IDR';
     const width = 460;
-    const height = 220;
+    const height = 215;
     const padLeft = 58;
     const padRight = 18;
-    const padTop = 20;
+    const padTop = 18;
     const padBottom = 34;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
@@ -585,7 +576,7 @@
     const svg = el('svg', {
       viewBox: `0 0 ${width} ${height}`,
       role: 'img',
-      'aria-label': 'Multi-year revenue and net income trend',
+      'aria-label': 'Tren pendapatan dan laba bersih tahunan',
     });
 
     for (let i = 0; i <= 3; i++) {
@@ -594,8 +585,7 @@
       svg.appendChild(
         el('line', { x1: padLeft, y1: y, x2: padLeft + plotW, y2: y, stroke: COLORS.grid })
       );
-      const tick =
-        currency === 'USD' ? `${(v / 1e9).toFixed(0)}B` : `${v.toFixed(0)}T`;
+      const tick = currency === 'USD' ? `${(v / 1e9).toFixed(0)}B` : `${v.toFixed(0)}T`;
       svg.appendChild(
         el(
           'text',
@@ -613,7 +603,7 @@
     }
 
     const slotW = plotW / sorted.length;
-    const barW = Math.min(30, slotW * 0.3);
+    const barW = Math.min(28, slotW * 0.28);
 
     sorted.forEach((row, idx) => {
       const centerX = padLeft + idx * slotW + slotW / 2;
@@ -624,28 +614,29 @@
 
       const revY = yOf(rev);
       const revH = Math.max(2, padTop + plotH - revY);
-      const revRect = el('rect', {
-        x: centerX - barW - 3,
-        y: revY,
-        width: barW,
-        height: revH,
-        rx: 3,
-        fill: COLORS.us,
-      });
+      g.appendChild(
+        el('rect', {
+          x: centerX - barW - 3,
+          y: revY,
+          width: barW,
+          height: revH,
+          rx: 3,
+          fill: COLORS.us,
+        })
+      );
 
       const niY = yOf(ni);
       const niH = Math.max(2, padTop + plotH - niY);
-      const niRect = el('rect', {
-        x: centerX + 3,
-        y: niY,
-        width: barW,
-        height: niH,
-        rx: 3,
-        fill: COLORS.idx,
-      });
-
-      g.appendChild(revRect);
-      g.appendChild(niRect);
+      g.appendChild(
+        el('rect', {
+          x: centerX + 3,
+          y: niY,
+          width: barW,
+          height: niH,
+          rx: 3,
+          fill: COLORS.idx,
+        })
+      );
 
       g.appendChild(
         el(
@@ -655,8 +646,8 @@
             y: height - 10,
             'text-anchor': 'middle',
             fill: COLORS.ink,
-            'font-size': 11.5,
-            'font-weight': 700,
+            'font-size': 11,
+            'font-weight': 600,
             'font-family': 'JetBrains Mono, monospace',
           },
           `FY${row.fiscal_year}`
@@ -664,9 +655,9 @@
       );
 
       const tipHtml = `
-        <strong>${row.company} — FY${row.fiscal_year}</strong><br/>
-        Revenue: <strong>${formatCompactMoney(rev, currency)}</strong><br/>
-        Net Income: <strong>${formatCompactMoney(ni, currency)}</strong><br/>
+        <strong>${row.company} · FY${row.fiscal_year}</strong><br/>
+        Revenue: <strong style="color:${COLORS.us}">${formatCompactMoney(rev, currency)}</strong><br/>
+        Net Income: <strong style="color:${COLORS.idx}">${formatCompactMoney(ni, currency)}</strong><br/>
         NPM: ${formatMetricValue(row.net_profit_margin_pct, 'net_profit_margin_pct')} · ROE: ${formatMetricValue(
         row.roe_pct,
         'roe_pct'
@@ -683,7 +674,7 @@
   }
 
   /**
-   * 4. Eval Milestone Progression Bars
+   * 4. Eval Progression Bars
    */
   function renderEvalMilestonesChart(container, milestones) {
     container.innerHTML = '';
@@ -697,9 +688,9 @@
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px;gap:12px;">
           <div>
             <strong>${m.version}</strong>
-            <span style="color:var(--ink-secondary);font-size:12.5px;margin-left:8px;">${m.note}</span>
+            <span style="color:var(--ink-secondary);font-size:12px;margin-left:8px;">${m.note}</span>
           </div>
-          <span class="mono" style="font-weight:700;color:var(--accent-primary);white-space:nowrap;">${m.passed} (${m.pass_rate_pct.toFixed(
+          <span class="mono" style="font-weight:700;color:var(--accent-emerald);white-space:nowrap;">${m.passed} (${m.pass_rate_pct.toFixed(
         2
       )}%)</span>
         </div>
