@@ -131,7 +131,16 @@ def ingest_sec(
                 f"upserted {count} verified metrics."
             )
         materialize_gold_marts_sql(warehouse)
-        console.print("[green]Gold financial ratio & sector marts refreshed.[/green]")
+        report = run_data_quality_gate(warehouse, raise_on_failure=False)
+        status = (
+            f"[green]PASS ({report.total_checks}/{report.total_checks} checks)[/green]"
+            if report.passed
+            else f"[yellow]FAIL ({', '.join(report.failed_checks)}) — run `verifin quality-check`[/yellow]"
+        )
+        console.print(
+            f"[green]Gold financial ratio & sector marts refreshed.[/green] "
+            f"Data Quality Gate: {status}"
+        )
     finally:
         warehouse.close()
 

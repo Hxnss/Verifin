@@ -175,3 +175,157 @@ def test_data_quality_gate_blocks_corrupted_accounting_data():
         assert "balance_sheet_identity" in failed
     finally:
         warehouse.close()
+
+
+def test_sec_xbrl_parser_ignores_comparative_prior_years_and_passes_quality_gate():
+    from verifin.ingestion.sec_fetcher import parse_sec_companyfacts
+
+    # Simulates real SEC EDGAR companyfacts where a FY2025 10-K lists comparative 2023/2024
+    # balance sheet & equity rows BEFORE the 2025 row, all tagged with fy=2025, plus a 90-day Q4 stub.
+    fake_payload = {
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "start": "2025-04-01",
+                                "end": "2025-06-30",
+                                "filed": "2025-07-30",
+                                "val": 70_000_000_000,
+                                "accn": "0001-q4-stub",
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "start": "2023-07-01",
+                                "end": "2024-06-30",
+                                "filed": "2025-07-30",
+                                "val": 245_000_000_000,
+                                "accn": "0001-comp",
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "start": "2024-07-01",
+                                "end": "2025-06-30",
+                                "filed": "2025-07-30",
+                                "val": 281_000_000_000,
+                                "accn": "0001-curr",
+                            },
+                        ]
+                    }
+                },
+                "Assets": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2024-06-30",
+                                "filed": "2025-07-30",
+                                "val": 512_163_000_000,
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2025-06-30",
+                                "filed": "2025-07-30",
+                                "val": 619_000_000_000,
+                            },
+                        ]
+                    }
+                },
+                "Liabilities": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2024-06-30",
+                                "filed": "2025-07-30",
+                                "val": 243_686_000_000,
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2025-06-30",
+                                "filed": "2025-07-30",
+                                "val": 275_500_000_000,
+                            },
+                        ]
+                    }
+                },
+                "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2024-06-30",
+                                "filed": "2025-07-30",
+                                "val": 268_477_000_000,
+                            },
+                        ]
+                    }
+                },
+                "StockholdersEquity": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2023-06-30",
+                                "filed": "2025-07-30",
+                                "val": 206_223_000_000,
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2024-06-30",
+                                "filed": "2025-07-30",
+                                "val": 268_477_000_000,
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2025,
+                                "end": "2025-06-30",
+                                "filed": "2025-07-30",
+                                "val": 343_500_000_000,
+                            },
+                        ]
+                    }
+                },
+            }
+        }
+    }
+
+    metrics = parse_sec_companyfacts(fake_payload, "MSFT", "Microsoft Corporation", years=[2025])
+    by_name = {m.metric_name: m.value for m in metrics}
+    assert by_name["revenue"] == 281_000_000_000
+    assert by_name["total_assets"] == 619_000_000_000
+    assert by_name["total_liabilities"] == 275_500_000_000
+    assert by_name["stockholders_equity"] == 343_500_000_000
+
+    # Verify it passes our accounting Data Quality Gate cleanly!
+    warehouse = FinancialWarehouse(db_path=":memory:")
+    try:
+        warehouse.upsert_metrics(metrics)
+        report = run_data_quality_gate(warehouse, raise_on_failure=True)
+        assert report.passed is True
+    finally:
+        warehouse.close()
+
