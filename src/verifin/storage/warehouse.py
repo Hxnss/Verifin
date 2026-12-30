@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 
 import duckdb
@@ -24,53 +25,59 @@ class FinancialWarehouse:
         self.db_path = str(db_path) if db_path is not None else str(settings.duckdb_path)
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._conn = duckdb.connect(self.db_path)
         self._init_schema()
+
+    @property
+    def lock(self) -> threading.RLock:
+        return self._lock
 
     @property
     def connection(self) -> duckdb.DuckDBPyConnection:
         return self._conn
 
     def _init_schema(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS dim_companies (
-                company VARCHAR PRIMARY KEY,
-                company_name VARCHAR NOT NULL,
-                sector VARCHAR NOT NULL,
-                exchange VARCHAR NOT NULL,
-                currency VARCHAR NOT NULL
-            );
-            """
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS financial_metrics (
-                company VARCHAR NOT NULL,
-                company_name VARCHAR NOT NULL,
-                fiscal_year INTEGER NOT NULL,
-                fiscal_period VARCHAR NOT NULL,
-                metric_name VARCHAR NOT NULL,
-                value DOUBLE NOT NULL,
-                unit VARCHAR NOT NULL,
-                source_doc VARCHAR NOT NULL,
-                source_page INTEGER,
-                PRIMARY KEY (company, fiscal_year, fiscal_period, metric_name)
-            );
-            """
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS ingestion_manifest (
-                source_id VARCHAR PRIMARY KEY,
-                source_type VARCHAR NOT NULL,
-                sha256_hash VARCHAR NOT NULL,
-                row_count INTEGER NOT NULL DEFAULT 0,
-                status VARCHAR NOT NULL DEFAULT 'ingested',
-                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            """
-        )
+        with self._lock:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS dim_companies (
+                    company VARCHAR PRIMARY KEY,
+                    company_name VARCHAR NOT NULL,
+                    sector VARCHAR NOT NULL,
+                    exchange VARCHAR NOT NULL,
+                    currency VARCHAR NOT NULL
+                );
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS financial_metrics (
+                    company VARCHAR NOT NULL,
+                    company_name VARCHAR NOT NULL,
+                    fiscal_year INTEGER NOT NULL,
+                    fiscal_period VARCHAR NOT NULL,
+                    metric_name VARCHAR NOT NULL,
+                    value DOUBLE NOT NULL,
+                    unit VARCHAR NOT NULL,
+                    source_doc VARCHAR NOT NULL,
+                    source_page INTEGER,
+                    PRIMARY KEY (company, fiscal_year, fiscal_period, metric_name)
+                );
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ingestion_manifest (
+                    source_id VARCHAR PRIMARY KEY,
+                    source_type VARCHAR NOT NULL,
+                    sha256_hash VARCHAR NOT NULL,
+                    row_count INTEGER NOT NULL DEFAULT 0,
+                    status VARCHAR NOT NULL DEFAULT 'ingested',
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
 
     def upsert_companies(self, companies: list[CompanyProfile]) -> int:
         """Idempotently upsert Star Schema company dimension rows."""
@@ -80,14 +87,15 @@ class FinancialWarehouse:
             (c.company.upper(), c.company_name, c.sector, c.exchange.upper(), c.currency.upper())
             for c in companies
         ]
-        self._conn.executemany(
-            """
-            INSERT OR REPLACE INTO dim_companies (
-                company, company_name, sector, exchange, currency
-            ) VALUES (?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
+        with self._lock:
+            self._conn.executemany(
+                """
+                INSERT OR REPLACE INTO dim_companies (
+                    company, company_name, sector, exchange, currency
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
         return len(rows)
 
     def upsert_metrics(self, metrics: list[FinancialMetric]) -> int:
@@ -108,51 +116,56 @@ class FinancialWarehouse:
             )
             for m in metrics
         ]
-        self._conn.executemany(
-            """
-            INSERT OR REPLACE INTO financial_metrics (
-                company, company_name, fiscal_year, fiscal_period,
-                metric_name, value, unit, source_doc, source_page
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
+        with self._lock:
+            self._conn.executemany(
+                """
+                INSERT OR REPLACE INTO financial_metrics (
+                    company, company_name, fiscal_year, fiscal_period,
+                    metric_name, value, unit, source_doc, source_page
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
         return len(rows)
 
     def _table_exists(self, table_name: str) -> bool:
-        res = self._conn.execute(
-            "SELECT COUNT(*) FROM information_schema.tables "
-            "WHERE table_schema = 'main' AND table_name = ?",
-            [table_name],
-        ).fetchone()
-        return bool(res and res[0] > 0)
+        with self._lock:
+            res = self._conn.execute(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE table_schema = 'main' AND table_name = ?",
+                [table_name],
+            ).fetchone()
+            return bool(res and res[0] > 0)
 
     def get_schema_summary(self) -> str:
         """Return Star Schema + dbt Gold mart metadata for Text-to-SQL & Router prompts."""
-        companies = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT DISTINCT company FROM financial_metrics ORDER BY company"
-            ).fetchall()
-        ]
-        metrics = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT DISTINCT metric_name FROM financial_metrics ORDER BY metric_name"
-            ).fetchall()
-        ]
-        years = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT DISTINCT fiscal_year FROM financial_metrics ORDER BY fiscal_year"
-            ).fetchall()
-        ]
-        sectors = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT DISTINCT sector FROM dim_companies ORDER BY sector"
-            ).fetchall()
-        ]
+        with self._lock:
+            companies = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT DISTINCT company FROM financial_metrics ORDER BY company"
+                ).fetchall()
+            ]
+            metrics = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT DISTINCT metric_name FROM financial_metrics ORDER BY metric_name"
+                ).fetchall()
+            ]
+            years = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT DISTINCT fiscal_year FROM financial_metrics ORDER BY fiscal_year"
+                ).fetchall()
+            ]
+            sectors = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT DISTINCT sector FROM dim_companies ORDER BY sector"
+                ).fetchall()
+            ]
+            has_ratios = self._table_exists("mart_financial_ratios")
+            has_sectors = self._table_exists("mart_sector_benchmarks")
 
         summary = (
             "Table 1: financial_metrics (Bronze/Fact table — exact verified figures)\n"
@@ -164,7 +177,7 @@ class FinancialWarehouse:
             "exchange (VARCHAR), currency (VARCHAR)\n"
         )
 
-        if self._table_exists("mart_financial_ratios"):
+        if has_ratios:
             summary += (
                 "Table 3: mart_financial_ratios (Gold dbt mart — precomputed financial ratios & YoY growth)\n"
                 "  Columns: company, company_name, sector, exchange, fiscal_year, unit, "
@@ -174,7 +187,7 @@ class FinancialWarehouse:
                 "net_income_yoy_growth_pct\n"
             )
 
-        if self._table_exists("mart_sector_benchmarks"):
+        if has_sectors:
             summary += (
                 "Table 4: mart_sector_benchmarks (Gold dbt mart — sector-level averages per year)\n"
                 "  Columns: sector, exchange, fiscal_year, unit, company_count, "
@@ -203,10 +216,12 @@ class FinancialWarehouse:
         if FORBIDDEN_SQL_PATTERN.search(cleaned):
             raise ValueError("Query contains forbidden write/DDL SQL keywords.")
 
-        cursor = self._conn.execute(cleaned)
-        columns = [desc[0] for desc in cursor.description]
-        rows = cursor.fetchmany(max_rows)
-        return [dict(zip(columns, row, strict=False)) for row in rows]
+        with self._lock:
+            cursor = self._conn.execute(cleaned)
+            columns = [desc[0] for desc in cursor.description]
+            rows = cursor.fetchmany(max_rows)
+            return [dict(zip(columns, row, strict=False)) for row in rows]
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()

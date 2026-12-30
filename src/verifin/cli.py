@@ -231,7 +231,15 @@ def mcp() -> None:
 
 @app.command()
 def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
-    """Start the FastAPI server."""
+    """Start the FastAPI server with built-in VeriFin Web Studio UI."""
+    console.print(
+        Panel(
+            f"[bold green]VeriFin Web Studio UI:[/bold green] http://localhost:{port}\n"
+            f"[bold cyan]Swagger API Docs:[/bold cyan]      http://localhost:{port}/docs",
+            title="Starting VeriFin Server",
+            border_style="green",
+        )
+    )
     uvicorn.run("verifin.api.main:app", host=host, port=port, reload=True)
 
 
