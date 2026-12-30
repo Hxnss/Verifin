@@ -37,16 +37,27 @@ def test_multi_sector_idx_and_sec_datasets_coverage():
     metrics = get_sample_metrics()
     narratives = get_sample_narratives()
 
-    assert len(companies) == 8
-    assert len({c.sector for c in companies}) == 5
-    assert len(metrics) == 8 * 3 * 6  # 8 companies x 3 years x 6 metrics = 144
-    assert len(narratives) == 16
+    assert len(companies) == 20
+    assert len({c.sector for c in companies}) == 8
+    assert len(metrics) == 20 * 3 * 6  # 20 companies x 3 years x 6 metrics = 360
+    assert len(narratives) == 40
 
-    # SEC EDGAR supports 12 diverse global tickers across 5+ sectors
-    assert len(TICKER_TO_CIK) == 12
+    # Verify exact balance sheet identity (Assets == Liabilities + Equity) for all 60 company-years
+    grouped: dict[tuple[str, int], dict[str, float]] = {}
+    for m in metrics:
+        grouped.setdefault((m.company, m.fiscal_year), {})[m.metric_name] = m.value
+    assert len(grouped) == 60
+    for (co, yr), vals in grouped.items():
+        diff = abs(vals["total_assets"] - (vals["total_liabilities"] + vals["stockholders_equity"]))
+        assert diff < 0.01, f"{co} FY{yr} balance sheet mismatch: {diff}"
+
+    # SEC EDGAR supports 30 built-in global tickers across 9+ sectors
+    assert len(TICKER_TO_CIK) == 30
     jpm = get_sec_company_profile("JPM")
     assert jpm.sector == "Banking"
     assert jpm.exchange == "NYSE"
+    orcl = get_sec_company_profile("ORCL")
+    assert orcl.sector == "Technology"
 
 
 def test_gold_marts_compute_ratios_and_sector_benchmarks():
@@ -76,7 +87,7 @@ def test_gold_marts_compute_ratios_and_sector_benchmarks():
             "WHERE fiscal_year = 2024 ORDER BY company_count DESC"
         )
         assert sectors_2024[0]["sector"] == "Banking"
-        assert sectors_2024[0]["company_count"] == 4
+        assert sectors_2024[0]["company_count"] == 5
     finally:
         warehouse.close()
 
@@ -86,14 +97,14 @@ def test_idempotent_pipeline_skips_unchanged_sha256_on_second_run(tmp_path):
     warehouse = FinancialWarehouse(db_path=":memory:")
     vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
     try:
-        # First run: ingests 8 companies, 144 metrics, 16 chunks & passes quality gate
+        # First run: ingests 20 companies, 360 metrics, 40 chunks & passes quality gate
         res1 = run_end_to_end_pipeline(
             warehouse=warehouse, vector_store=vs, cfg=cfg, raw_dir=tmp_path, use_dbt=False
         )
         assert res1.idx_seed_skipped is False
-        assert res1.companies_upserted == 8
-        assert res1.metrics_upserted == 144
-        assert res1.chunks_synced_to_qdrant == 16
+        assert res1.companies_upserted == 20
+        assert res1.metrics_upserted == 360
+        assert res1.chunks_synced_to_qdrant == 40
         assert res1.quality_gate.passed is True
 
         # Second run with unchanged inputs: SHA-256 manifest skips re-ingestion & re-embedding
@@ -359,14 +370,14 @@ def test_web_studio_api_endpoints_and_static_assets():
         assert "--accent-emerald" in css.text
 
         ov = client.get("/api/overview").json()
-        assert ov["counts"]["companies"] == 8
-        assert ov["counts"]["metrics_rows"] == 144
+        assert ov["counts"]["companies"] == 20
+        assert ov["counts"]["metrics_rows"] == 360
         assert ov["quality_gate"]["passed"] is True
-        assert len(ov["supported_sec_tickers"]) == 12
+        assert len(ov["supported_sec_tickers"]) == 30
 
         mkt = client.get("/api/market/ratios").json()
-        assert len(mkt["ratios"]) == 24
-        assert len(mkt["sectors"]) == 15
+        assert len(mkt["ratios"]) == 60
+        assert len(mkt["sectors"]) == 24
         assert 2024 in mkt["available_years"]
 
         ev = client.get("/api/evals/latest").json()
@@ -385,10 +396,185 @@ def test_web_studio_api_endpoints_and_static_assets():
         with ThreadPoolExecutor(max_workers=5) as pool:
             responses = list(pool.map(lambda u: client.get(u), urls))
         assert all(r.status_code == 200 for r in responses)
-        assert responses[0].json()["counts"]["metrics_rows"] == 144
-        assert len(responses[1].json()["sectors"]) == 15
+        assert responses[0].json()["counts"]["metrics_rows"] == 360
+        assert len(responses[1].json()["sectors"]) == 24
     finally:
         wh.close()
         vs.close()
+
+
+def test_sec_xbrl_reconciles_missing_liabilities_and_mezzanine_equity():
+    from verifin.ingestion.sec_fetcher import parse_sec_companyfacts
+
+    # Case 1: Filing omits `Liabilities` subtotal tag, provides Current + Noncurrent
+    # Case 2: Filing includes US-GAAP Temporary/Mezzanine Equity alongside Liabilities + Equity
+    payload = {
+        "facts": {
+            "us-gaap": {
+                "RevenuesNetOfInterestExpense": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2024,
+                                "start": "2024-01-01",
+                                "end": "2024-12-31",
+                                "filed": "2025-02-15",
+                                "val": 160_000_000_000,
+                            }
+                        ]
+                    }
+                },
+                "Assets": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2023,
+                                "end": "2023-12-31",
+                                "filed": "2024-02-15",
+                                "val": 100_000_000_000,
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2024,
+                                "end": "2024-12-31",
+                                "filed": "2025-02-15",
+                                "val": 200_000_000_000,
+                            },
+                        ]
+                    }
+                },
+                "Liabilities": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2024,
+                                "end": "2024-12-31",
+                                "filed": "2025-02-15",
+                                "val": 110_000_000_000,
+                            }
+                        ]
+                    }
+                },
+                "LiabilitiesCurrent": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2023,
+                                "end": "2023-12-31",
+                                "filed": "2024-02-15",
+                                "val": 35_000_000_000,
+                            }
+                        ]
+                    }
+                },
+                "LiabilitiesNoncurrent": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2023,
+                                "end": "2023-12-31",
+                                "filed": "2024-02-15",
+                                "val": 25_000_000_000,
+                            }
+                        ]
+                    }
+                },
+                "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2024,
+                                "end": "2024-12-31",
+                                "filed": "2025-02-15",
+                                "val": 10_000_000_000,
+                            }
+                        ]
+                    }
+                },
+                "StockholdersEquity": {
+                    "units": {
+                        "USD": [
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2023,
+                                "end": "2023-12-31",
+                                "filed": "2024-02-15",
+                                "val": 40_000_000_000,
+                            },
+                            {
+                                "form": "10-K",
+                                "fp": "FY",
+                                "fy": 2024,
+                                "end": "2024-12-31",
+                                "filed": "2025-02-15",
+                                "val": 80_000_000_000,
+                            },
+                        ]
+                    }
+                },
+            }
+        }
+    }
+
+    metrics = parse_sec_companyfacts(payload, "JPM", "JPMorgan Chase & Co.", years=[2023, 2024])
+    by_yr = {(m.fiscal_year, m.metric_name): m.value for m in metrics}
+    assert by_yr[(2023, "total_liabilities")] == 60_000_000_000
+    assert by_yr[(2024, "stockholders_equity")] == 90_000_000_000
+    assert by_yr[(2024, "revenue")] == 160_000_000_000
+
+    wh = FinancialWarehouse(db_path=":memory:")
+    try:
+        wh.upsert_metrics(metrics)
+        report = run_data_quality_gate(wh, raise_on_failure=True)
+        assert report.passed is True
+    finally:
+        wh.close()
+
+
+def test_inventory_listing_query_routes_to_sql_and_returns_all_stocks():
+    from verifin.agent.orchestrator import VeriFinAgent
+
+    class _DummyLLM:
+        provider = "mock"
+        model_name = "mock"
+
+        def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.0) -> str:
+            return "Daftar lengkap 20 emiten di database berhasil diambil dari SQL."
+
+        def generate_structured(self, *args, **kwargs):
+            raise AssertionError("Inventory query should bypass LLM router & SQL generator!")
+
+    cfg = Settings(qdrant_mode="memory", enable_semantic_cache=False)
+    wh = FinancialWarehouse(db_path=":memory:")
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    try:
+        wh.upsert_companies(get_sample_companies())
+        wh.upsert_metrics(get_sample_metrics())
+        agent = VeriFinAgent(warehouse=wh, vector_store=vs, llm=_DummyLLM(), cfg=cfg)  # type: ignore[arg-type]
+
+        res = agent.query("list semua saham yang ada di database dokumen di project ini")
+        assert res.route_used == "sql"
+        assert res.sql_result is not None
+        assert len(res.sql_result) == 20
+        tickers = {row["company"] for row in res.sql_result}
+        assert {"BBCA", "BRIS", "ISAT", "KLBF", "MIKA", "ANTM", "AMRT", "CTRA"}.issubset(tickers)
+    finally:
+        wh.close()
+        vs.close()
+
 
 

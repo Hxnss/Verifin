@@ -37,7 +37,7 @@
       bullets: [
         'Hash SHA-256 melewatkan sumber yang isinya belum berubah.',
         'Perhitungan rasio dijalankan langsung di SQL, bukan dihitung manual oleh model.',
-        'Mencakup 8 saham BEI lintas 5 sektor dan 12 ticker publik SEC EDGAR.',
+        'Mencakup 20 saham BEI lintas 8 sektor dan 30 ticker utama SEC EDGAR (+ lookup dinamis).',
       ],
     },
     {
@@ -480,7 +480,7 @@
           tbl += `<th>${escapeHtml(c)}</th>`;
         });
         tbl += '</tr></thead><tbody>';
-        rows.slice(0, 20).forEach((r) => {
+        rows.slice(0, 60).forEach((r) => {
           tbl += '<tr>';
           cols.forEach((c) => {
             const val = r[c];
@@ -1252,6 +1252,28 @@
     });
 
     $('overview-seed-btn').addEventListener('click', () => triggerPipelineRun($('overview-seed-btn')));
+    const batchSecBtn = $('btn-ingest-sec-batch');
+    if (batchSecBtn) {
+      batchSecBtn.addEventListener('click', async () => {
+        const batchTickers = ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'JPM', 'V', 'JNJ', 'XOM'];
+        const orig = batchSecBtn.textContent;
+        batchSecBtn.disabled = true;
+        batchSecBtn.innerHTML = '<span class="spinner-inline"></span> Menarik 10 emiten...';
+        try {
+          const res = await apiJson('/ingest/sec', {
+            method: 'POST',
+            body: JSON.stringify({ tickers: batchTickers, years: [2022, 2023, 2024, 2025] }),
+          });
+          showToast(`10 saham AS masuk (${res.total_metrics_upserted} baris) & rasio diperbarui.`);
+          await loadAllData();
+        } catch (err) {
+          showToast(`Sebagian gagal: ${err.message}`, true);
+        } finally {
+          batchSecBtn.disabled = false;
+          batchSecBtn.textContent = orig;
+        }
+      });
+    }
     $('btn-run-pipeline').addEventListener('click', () => triggerPipelineRun($('btn-run-pipeline')));
     $('btn-run-quality').addEventListener('click', async () => {
       try {

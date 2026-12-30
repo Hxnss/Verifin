@@ -114,22 +114,47 @@ def quality_check() -> None:
 @app.command("ingest-sec")
 def ingest_sec(
     tickers: Annotated[
-        list[str], typer.Argument(help="Tickers to fetch, e.g. AAPL NVDA MSFT JPM TSLA")
-    ],
+        list[str] | None,
+        typer.Argument(help="Tickers to fetch, e.g. AAPL NVDA MSFT JPM TSLA (or use --all)"),
+    ] = None,
+    all_builtin: Annotated[
+        bool,
+        typer.Option("--all", help="Fetch all 30 built-in global US stocks from SEC EDGAR"),
+    ] = False,
 ) -> None:
     """Fetch public 10-K financial metrics from SEC EDGAR into DuckDB & rebuild Gold marts."""
+    import time
+
+    from verifin.ingestion.sec_fetcher import TICKER_TO_CIK
+
+    target_tickers = list(TICKER_TO_CIK.keys()) if all_builtin else (tickers or [])
+    if not target_tickers:
+        console.print(
+            "[yellow]Specify one or more tickers (e.g. `verifin ingest-sec AAPL MSFT NVDA`) "
+            "or pass `--all` for all 30 built-in global tickers.[/yellow]"
+        )
+        raise typer.Exit(code=1)
+
     settings.ensure_dirs()
     warehouse = FinancialWarehouse()
     try:
-        for ticker in tickers:
-            profile = get_sec_company_profile(ticker)
-            warehouse.upsert_companies([profile])
-            metrics = fetch_sec_financial_metrics(ticker)
-            count = warehouse.upsert_metrics(metrics)
-            console.print(
-                f"[cyan]{ticker.upper()}[/cyan] ({profile.sector}): "
-                f"upserted {count} verified metrics."
-            )
+        succeeded = 0
+        for idx, ticker in enumerate(target_tickers):
+            try:
+                profile = get_sec_company_profile(ticker)
+                warehouse.upsert_companies([profile])
+                metrics = fetch_sec_financial_metrics(ticker)
+                count = warehouse.upsert_metrics(metrics)
+                succeeded += 1
+                console.print(
+                    f"[cyan]{ticker.upper()}[/cyan] ({profile.sector}): "
+                    f"upserted {count} verified metrics."
+                )
+            except Exception as exc:  # noqa: BLE001
+                console.print(f"[red]{ticker.upper()}[/red]: skipped ({exc})")
+            if idx < len(target_tickers) - 1:
+                time.sleep(0.2)
+
         materialize_gold_marts_sql(warehouse)
         report = run_data_quality_gate(warehouse, raise_on_failure=False)
         status = (
@@ -138,7 +163,7 @@ def ingest_sec(
             else f"[yellow]FAIL ({', '.join(report.failed_checks)}) — run `verifin quality-check`[/yellow]"
         )
         console.print(
-            f"[green]Gold financial ratio & sector marts refreshed.[/green] "
+            f"[green]Ingested {succeeded}/{len(target_tickers)} SEC tickers & refreshed Gold marts.[/green] "
             f"Data Quality Gate: {status}"
         )
     finally:

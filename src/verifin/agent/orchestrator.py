@@ -26,7 +26,7 @@ class GeneratedSQL(BaseModel):
 
 ROUTER_SYSTEM_PROMPT = """You are the query router for VeriFin, a verified financial & regulatory intelligence system.
 Classify the user's question into one of four routes:
-- "sql": The question asks for exact numbers, ratios, YoY growth, sums, averages, rankings, or quantitative comparisons across companies/years.
+- "sql": The question asks for exact numbers, ratios, YoY growth, sums, averages, rankings, quantitative comparisons, OR listing/counting which companies, stocks, tickers, or sectors exist in the database/project.
 - "rag": The question asks for qualitative information such as strategy, risk factors, management commentary, or regulatory text.
 - "hybrid": The question requires BOTH quantitative financial figures/calculations AND qualitative context/explanations.
 - "abstain": The question is completely unrelated to finance, companies, or documents in the system (e.g., cooking recipes, weather, general trivia).
@@ -42,7 +42,35 @@ Rules:
 3. For YoY growth, ratios, or differences, compute them directly in SQL AND include the underlying old_val and new_val columns in SELECT (e.g. old_val, new_val, ROUND((new_val - old_val) / old_val * 100.0, 2) AS yoy_growth_pct).
 4. Filter company using UPPER(company) = '...' and metric_name using LOWER(metric_name) = '...'.
 5. When comparing two or more companies or years (e.g. which company has higher revenue), return ALL compared rows with their value column ordered by value DESC — NEVER use LIMIT 1 so every compared figure is shown.
+6. When listing available companies, stocks, or sectors in the database, query dim_companies directly without LIMIT.
 """
+
+_INVENTORY_TRIGGER_RE = re.compile(
+    r"\b(list|daftar|sebutkan|tampilkan|semua|seluruh|apa\s+saja|apa\s+aja|berapa\s+banyak|show\s+all|which|what)\b"
+    r".*\b(saham|emiten|perusahaan|ticker|stock|stocks|companies|compan|sektor|sector)\b",
+    re.IGNORECASE,
+)
+_QUALITATIVE_EXCLUDE_RE = re.compile(
+    r"\b(strategi|strategy|risiko|risk|tantangan|ekspansi|transisi|dividen|roe|margin|revenue|laba|net\s+income|bandingkan|compare|tertinggi|terbesar|pertumbuhan|growth)\b",
+    re.IGNORECASE,
+)
+_CATALOG_SQL = (
+    "SELECT d.company, d.company_name, d.sector, d.exchange, d.currency, "
+    "MIN(f.fiscal_year) AS min_year, MAX(f.fiscal_year) AS max_year, "
+    "COUNT(DISTINCT f.metric_name) AS metric_types "
+    "FROM dim_companies d "
+    "LEFT JOIN financial_metrics f ON UPPER(d.company) = UPPER(f.company) "
+    "GROUP BY d.company, d.company_name, d.sector, d.exchange, d.currency "
+    "ORDER BY d.exchange, d.sector, d.company"
+)
+
+
+def _is_inventory_listing_query(question: str) -> bool:
+    """Detect catalog queries asking to list all indexed stocks/companies/sectors."""
+    return bool(
+        _INVENTORY_TRIGGER_RE.search(question) and not _QUALITATIVE_EXCLUDE_RE.search(question)
+    )
+
 
 SYNTHESIS_SYSTEM_PROMPT = """You are VeriFin, a verified financial analyst assistant.
 Answer the user's question strictly using ONLY the provided SQL Results and Narrative Excerpts.
@@ -130,6 +158,13 @@ class VeriFinAgent:
         return provider, tier, fallback
 
     def route_question(self, question: str) -> RouteDecision:
+        if _is_inventory_listing_query(question):
+            return RouteDecision(
+                route="sql",
+                reasoning="Inventory/catalog query listing indexed stocks routed directly to SQL.",
+                companies=[],
+                fiscal_years=[],
+            )
         schema_summary = self.warehouse.get_schema_summary()
         user_prompt = f"Database context:\n{schema_summary}\n\nUser question: {question}"
         return self._call_structured(
@@ -155,7 +190,8 @@ class VeriFinAgent:
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
         rows = self.warehouse.execute_readonly_sql(
             f"SELECT DISTINCT company, fiscal_year, source_doc, source_page "
-            f"FROM financial_metrics {where_sql} ORDER BY company, fiscal_year"
+            f"FROM financial_metrics {where_sql} ORDER BY fiscal_year DESC, company",
+            max_rows=30,
         )
         return [
             Citation(
@@ -176,6 +212,11 @@ class VeriFinAgent:
         companies: list[str] | None = None,
         fiscal_years: list[int] | None = None,
     ) -> tuple[str, list[dict], list[Citation]]:
+        if _is_inventory_listing_query(question):
+            rows = self.warehouse.execute_readonly_sql(_CATALOG_SQL, max_rows=200)
+            citations = self._lookup_sql_provenance(companies=None, fiscal_years=None)
+            return _CATALOG_SQL, rows, citations
+
         schema_summary = self.warehouse.get_schema_summary()
         compare_hint = ""
         if companies and len(companies) >= 2:
@@ -208,7 +249,7 @@ class VeriFinAgent:
                 ).strip()
 
             try:
-                rows = self.warehouse.execute_readonly_sql(sql_to_run)
+                rows = self.warehouse.execute_readonly_sql(sql_to_run, max_rows=200)
                 break
             except duckdb.Error as exc:
                 if attempt == 1:

@@ -285,6 +285,13 @@
                   <button
                     class="preset-btn"
                     type="button"
+                    data-question="List semua saham dan sektor yang ada di database saat ini."
+                  >
+                    Daftar Semua Saham
+                  </button>
+                  <button
+                    class="preset-btn"
+                    type="button"
                     data-question="Bandingkan ROE dan Net Profit Margin BBCA, BBRI, BMRI, dan BBNI di tahun 2024."
                   >
                     ROE &amp; Margin 4 Bank Besar
@@ -507,11 +514,14 @@
             <div class="surface">
               <div class="surface-header">
                 <div>
-                  <h3 class="surface-title">Tarik Data 10-K SEC EDGAR</h3>
+                  <h3 class="surface-title">Tarik Data 10-K SEC EDGAR (30 Ticker Utama)</h3>
                   <p class="surface-desc">
                     Tambahkan laporan tahunan emiten AS langsung dari API publik <code>data.sec.gov</code> (tanpa API key).
                   </p>
                 </div>
+                <button id="btn-ingest-sec-batch" class="btn btn-sm" type="button">
+                  + Tarik 10 Saham US
+                </button>
               </div>
               <div id="sec-ingest-chips" class="ticker-chip-grid"></div>
             </div>

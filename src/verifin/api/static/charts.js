@@ -30,6 +30,9 @@
     'Consumer Goods': 'Consumer Goods',
     'Consumer Retail': 'Retail',
     'Energy & Mining': 'Energy & Mining',
+    'Property & Real Estate': 'Property',
+    'Media & Entertainment': 'Media',
+    Healthcare: 'Healthcare',
     Banking: 'Banking',
     Technology: 'Technology',
   };
