@@ -114,7 +114,7 @@ def test_agent_hybrid_query_returns_sql_and_citations(test_agent):
     assert res.route_used == "hybrid"
     assert not res.abstained
     assert res.sql_query is not None
-    assert res.sql_result is not None and len(res.sql_result) == 2
+    assert res.sql_result is not None and len(res.sql_result) >= 3
     assert any(c.source_doc == "BBCA_Annual_Report_2024.pdf" for c in res.citations)
 
 

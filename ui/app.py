@@ -1,4 +1,4 @@
-"""VeriFin Interactive Demo UI — Research Assistant, Observability Traces & Eval Benchmarks.
+"""VeriFin Interactive Demo UI — Research, Market Explorer, Traces & Eval Benchmarks.
 
 Run locally:
     pip install -e ".[prod-ai]"
@@ -14,8 +14,10 @@ import streamlit as st
 
 from verifin.agent.orchestrator import VeriFinAgent
 from verifin.config import settings
-from verifin.ingestion.sample_seed import get_sample_metrics, get_sample_narratives
 from verifin.observability.tracer import QueryTracer
+from verifin.pipelines.manifest import IngestionManifest
+from verifin.pipelines.quality_gate import run_data_quality_gate
+from verifin.pipelines.runner import run_end_to_end_pipeline
 from verifin.storage.vector_store import NarrativeVectorStore
 from verifin.storage.warehouse import FinancialWarehouse
 
@@ -50,12 +52,21 @@ with st.sidebar:
 
     col_a, col_b = st.columns(2)
     with col_a:
-        if st.button("Seed Sample", use_container_width=True):
-            m_cnt = warehouse.upsert_metrics(get_sample_metrics())
-            c_cnt = vector_store.upsert_chunks(get_sample_narratives())
-            if agent.cache is not None:
-                agent.cache.clear()
-            st.success(f"Seeded {m_cnt} metrics & {c_cnt} chunks.")
+        if st.button("Run Pipeline", use_container_width=True):
+            try:
+                res_pipe = run_end_to_end_pipeline(
+                    warehouse=warehouse, vector_store=vector_store, use_dbt=False
+                )
+                if res_pipe.idx_seed_skipped and not res_pipe.pdfs_processed:
+                    st.info("SHA-256 unchanged — skipped duplicate work (idempotent).")
+                else:
+                    st.success(
+                        f"Synced {res_pipe.companies_upserted} stocks, "
+                        f"{res_pipe.metrics_upserted} metrics, "
+                        f"{res_pipe.chunks_synced_to_qdrant} chunks."
+                    )
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Pipeline halted: {exc}")
     with col_b:
         if st.button("Clear Cache", use_container_width=True):
             if agent.cache is not None:
@@ -79,24 +90,32 @@ with st.sidebar:
 # Main Tabs
 # ==========================================
 st.header("VeriFin — Verified Financial & Regulatory Intelligence")
-tab_research, tab_traces, tab_evals = st.tabs(
-    ["🔍 Research Assistant", "📈 Observability & Traces", "🏆 Evaluation Benchmarks"]
+tab_research, tab_market, tab_traces, tab_evals = st.tabs(
+    [
+        "🔍 Research Assistant",
+        "🏗️ Market Explorer & Quality Gate",
+        "📈 Observability & Traces",
+        "🏆 Evaluation Benchmarks",
+    ]
 )
 
 # ---------- TAB 1: RESEARCH ASSISTANT ----------
 with tab_research:
     st.caption(
-        "Angka dihitung deterministik via Read-Only DuckDB SQL; narasi dicari via Hybrid Qdrant RAG "
-        "dengan sitasi halaman persis dan abstention guardrail."
+        "8 Emiten Blue-Chip BEI (5 Sektor) + SEC EDGAR Global. Angka dihitung deterministik "
+        "via Read-Only DuckDB/dbt SQL; narasi dicari via Hybrid Qdrant RAG dengan sitasi halaman."
     )
 
     presets = {
-        "SQL (YoY Growth)": "Hitung persentase pertumbuhan laba bersih BBCA dari 2023 ke 2024.",
-        "SQL (Compare)": "Perusahaan mana antara BBCA dan BBRI yang memiliki revenue lebih tinggi pada 2024?",
-        "Hybrid (Angka + Strategi)": (
-            "Berapa pertumbuhan laba bersih BBCA 2023 ke 2024 dan strategi apa yang mendorong performanya?"
+        "Big 4 Banks ROE": "Bandingkan ROE dan Net Profit Margin BBCA, BBRI, BMRI, dan BBNI di tahun 2024.",
+        "Sector Leaderboard": "Sektor mana di BEI yang memiliki rata-rata ROE dan Net Profit Margin tertinggi pada 2024?",
+        "Hybrid (ADRO Green)": (
+            "Bagaimana tren revenue dan net income ADRO dari 2022 ke 2024, dan apa strategi transisi hijaunya?"
         ),
-        "Abstention (Out-of-Scope)": "Berikan resep rendang daging khas Padang yang empuk.",
+        "Hybrid (TLKM & ASII)": (
+            "Bandingkan revenue dan net income TLKM dan ASII pada 2024 serta jelaskan risiko utama keduanya."
+        ),
+        "Abstention Test": "Berikan resep rendang daging khas Padang yang empuk.",
     }
 
     p_cols = st.columns(len(presets))
@@ -107,7 +126,7 @@ with tab_research:
     question = st.text_input(
         "Ajukan pertanyaan keuangan atau regulasi:",
         key="question_input",
-        placeholder="Contoh: Bandingkan laba bersih BBRI 2023-2024 dan jelaskan risiko utamanya...",
+        placeholder="Contoh: Bandingkan ROE 4 bank besar BEI 2024 atau strategi digital BMRI & TLKM...",
     )
 
     if st.button("Analyze with VeriFin", type="primary") and question.strip():
@@ -123,9 +142,7 @@ with tab_research:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Route", res.route_used.upper())
         m2.metric("Latency", f"{res.latency_ms:.1f} ms")
-        cache_label = (
-            f"HIT ({res.cache_similarity:.2f})" if res.cache_hit else "MISS"
-        )
+        cache_label = f"HIT ({res.cache_similarity:.2f})" if res.cache_hit else "MISS"
         m3.metric("Semantic Cache", cache_label)
         provider_label = f"{res.provider}{' (Failover)' if res.fallback_used else ''}"
         m4.metric("Provider", provider_label)
@@ -167,7 +184,67 @@ with tab_research:
                 st.dataframe(span_rows, use_container_width=True)
 
 
-# ---------- TAB 2: OBSERVABILITY & TRACES ----------
+# ---------- TAB 2: MARKET EXPLORER & DATA QUALITY GATE ----------
+with tab_market:
+    st.subheader("Gold Medallion Financial Ratios (`mart_financial_ratios`)")
+    try:
+        ratios = warehouse.execute_readonly_sql(
+            "SELECT company, company_name, sector, exchange, fiscal_year, unit, "
+            "revenue, net_income, net_profit_margin_pct, roe_pct, roa_pct, "
+            "debt_to_equity_ratio, revenue_yoy_growth_pct, net_income_yoy_growth_pct "
+            "FROM mart_financial_ratios ORDER BY fiscal_year DESC, roe_pct DESC",
+            max_rows=200,
+        )
+        if not ratios:
+            st.info("Klik **Run Pipeline** di sidebar untuk mengisi 8 emiten BEI & membangun Gold marts.")
+        else:
+            years_avail = sorted({r["fiscal_year"] for r in ratios}, reverse=True)
+            sectors_avail = sorted({r["sector"] for r in ratios})
+            f1, f2 = st.columns(2)
+            sel_year = f1.selectbox("Filter Fiscal Year:", options=["All", *years_avail])
+            sel_sectors = f2.multiselect("Filter Sector:", options=sectors_avail, default=sectors_avail)
+
+            filtered = [
+                r
+                for r in ratios
+                if (sel_year == "All" or r["fiscal_year"] == sel_year)
+                and r["sector"] in sel_sectors
+            ]
+            st.dataframe(filtered, use_container_width=True)
+
+            st.subheader("Sector Benchmarks (`mart_sector_benchmarks`)")
+            benchmarks = warehouse.execute_readonly_sql(
+                "SELECT * FROM mart_sector_benchmarks ORDER BY fiscal_year DESC, avg_roe_pct DESC",
+                max_rows=100,
+            )
+            st.dataframe(benchmarks, use_container_width=True)
+    except Exception:  # noqa: BLE001
+        st.info(
+            "Gold marts belum dibangun. Klik **Run Pipeline** di sidebar atau jalankan "
+            "`verifin pipeline-run` di terminal."
+        )
+
+    st.divider()
+    q_col, m_col = st.columns(2)
+    with q_col:
+        st.subheader("🛡️ Data Quality Gate Status")
+        report = run_data_quality_gate(warehouse, raise_on_failure=False)
+        if report.passed:
+            st.success(f"ALL {report.total_checks} ACCOUNTING & SCHEMA CHECKS PASSED")
+        else:
+            st.error(f"FAILED CHECKS: {', '.join(report.failed_checks)}")
+        st.dataframe([c.model_dump() for c in report.checks], use_container_width=True)
+
+    with m_col:
+        st.subheader("🔐 SHA-256 Ingestion Manifest (Idempotency)")
+        manifest_rows = IngestionManifest(warehouse).list_entries()
+        if manifest_rows:
+            st.dataframe(manifest_rows, use_container_width=True)
+        else:
+            st.info("Manifest masih kosong. Jalankan `verifin pipeline-run` atau klik **Run Pipeline**.")
+
+
+# ---------- TAB 3: OBSERVABILITY & TRACES ----------
 with tab_traces:
     traces = QueryTracer.load_recent_traces(limit=100)
     if not traces:
@@ -202,12 +279,17 @@ with tab_traces:
         st.bar_chart([float(t.get("latency_ms", 0.0)) for t in reversed(traces[:30])])
 
 
-# ---------- TAB 3: EVALUATION BENCHMARKS ----------
+# ---------- TAB 4: EVALUATION BENCHMARKS ----------
 with tab_evals:
     eval_dir = Path("data/evals")
-    report_files = sorted(eval_dir.glob("eval_report_*.json"), reverse=True) if eval_dir.exists() else []
+    report_files = (
+        sorted(eval_dir.glob("eval_report_*.json"), reverse=True) if eval_dir.exists() else []
+    )
     if not report_files:
-        st.info("Belum ada file eval report di `data/evals/`. Jalankan `python evals/run_eval.py --benchmark-cache`.")
+        st.info(
+            "Belum ada file eval report di `data/evals/`. Jalankan "
+            "`python evals/run_eval.py --benchmark-cache`."
+        )
     else:
         selected = st.selectbox(
             "Pilih Laporan Benchmark:",

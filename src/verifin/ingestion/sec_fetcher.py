@@ -1,19 +1,26 @@
-"""Public SEC EDGAR Company Facts fetcher (100% free, no API key required)."""
+"""Public SEC EDGAR Company Facts fetcher (100% free, no API key required, 12 global stocks)."""
 
 from __future__ import annotations
 
 import httpx
 
 from verifin.config import settings
-from verifin.schemas import FinancialMetric
+from verifin.schemas import CompanyProfile, FinancialMetric
 
-# Well-known public CIKs for quick onboarding (extensible via SEC company_tickers.json)
-TICKER_TO_CIK: dict[str, tuple[str, str]] = {
-    "AAPL": ("0000320193", "Apple Inc."),
-    "MSFT": ("0000789019", "Microsoft Corporation"),
-    "NVDA": ("0001045810", "NVIDIA Corporation"),
-    "GOOGL": ("0001652044", "Alphabet Inc."),
-    "AMZN": ("0001018724", "Amazon.com, Inc."),
+# 12 major US public companies across Tech/AI, Finance, EV, and Consumer sectors
+TICKER_TO_CIK: dict[str, tuple[str, str, str, str]] = {
+    "AAPL": ("0000320193", "Apple Inc.", "Technology", "NASDAQ"),
+    "MSFT": ("0000789019", "Microsoft Corporation", "Technology", "NASDAQ"),
+    "NVDA": ("0001045810", "NVIDIA Corporation", "Semiconductors & AI", "NASDAQ"),
+    "GOOGL": ("0001652044", "Alphabet Inc.", "Technology", "NASDAQ"),
+    "AMZN": ("0001018724", "Amazon.com, Inc.", "E-Commerce & Cloud", "NASDAQ"),
+    "META": ("0001326801", "Meta Platforms, Inc.", "Technology", "NASDAQ"),
+    "AMD": ("0000002488", "Advanced Micro Devices, Inc.", "Semiconductors & AI", "NASDAQ"),
+    "TSLA": ("0001318605", "Tesla, Inc.", "Automotive & EV", "NASDAQ"),
+    "JPM": ("0000019617", "JPMorgan Chase & Co.", "Banking", "NYSE"),
+    "V": ("0001403161", "Visa Inc.", "Financial Services", "NYSE"),
+    "WMT": ("0000104169", "Walmart Inc.", "Consumer Retail", "NYSE"),
+    "KO": ("0000021344", "The Coca-Cola Company", "Consumer Goods", "NYSE"),
 }
 
 # Mapping from XBRL US-GAAP tags to standardized metric names
@@ -32,6 +39,23 @@ XBRL_METRIC_MAP: dict[str, list[str]] = {
 }
 
 
+def get_sec_company_profile(ticker: str) -> CompanyProfile:
+    """Return Star Schema CompanyProfile metadata for a supported SEC ticker."""
+    symbol = ticker.upper()
+    if symbol not in TICKER_TO_CIK:
+        raise ValueError(
+            f"Ticker '{symbol}' not in built-in map. Supported: {sorted(TICKER_TO_CIK)}"
+        )
+    _cik, company_name, sector, exchange = TICKER_TO_CIK[symbol]
+    return CompanyProfile(
+        company=symbol,
+        company_name=company_name,
+        sector=sector,
+        exchange=exchange,
+        currency="USD",
+    )
+
+
 def fetch_sec_financial_metrics(
     ticker: str,
     years: list[int] | None = None,
@@ -44,7 +68,7 @@ def fetch_sec_financial_metrics(
             f"Ticker '{symbol}' not in built-in map. Supported: {sorted(TICKER_TO_CIK)}"
         )
 
-    cik, company_name = TICKER_TO_CIK[symbol]
+    cik, company_name, _sector, _exchange = TICKER_TO_CIK[symbol]
     url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
     headers = {"User-Agent": user_agent or settings.sec_user_agent}
 

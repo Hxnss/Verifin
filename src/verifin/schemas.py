@@ -5,6 +5,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class CompanyProfile(BaseModel):
+    """Dimension record describing a public company (Star Schema: dim_companies)."""
+
+    company: str = Field(..., description="Ticker or stock code, e.g. BBCA, TLKM, NVDA")
+    company_name: str = Field(..., description="Full legal company name")
+    sector: str = Field(..., description="Industry sector, e.g. Banking, Telecom, Consumer, Energy")
+    exchange: str = Field(default="IDX", description="Stock exchange, e.g. IDX, NASDAQ, NYSE")
+    currency: str = Field(default="IDR", description="Reporting currency, e.g. IDR, USD")
+
+
 class FinancialMetric(BaseModel):
     """A single verified financial metric row stored in DuckDB."""
 

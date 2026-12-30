@@ -1,4 +1,4 @@
-.PHONY: setup setup-all seed ingest-sec lint test eval serve docker-up docker-down
+.PHONY: setup setup-all seed pipeline-run quality-check ingest-sec lint test eval ui mcp serve docker-up docker-down
 
 PYTHON := .venv/bin/python
 PYTEST := .venv/bin/pytest
@@ -16,17 +16,29 @@ setup-all:
 seed:
 	$(VERIFIN) seed
 
+pipeline-run:
+	$(VERIFIN) pipeline-run
+
+quality-check:
+	$(VERIFIN) quality-check
+
 ingest-sec:
-	$(VERIFIN) ingest-sec AAPL NVDA MSFT
+	$(VERIFIN) ingest-sec AAPL NVDA MSFT JPM TSLA
 
 lint:
-	$(RUFF) check src tests evals
+	$(RUFF) check src tests evals ui
 
 test:
 	$(PYTEST) -v
 
 eval:
-	$(PYTHON) evals/run_eval.py
+	$(PYTHON) evals/run_eval.py --benchmark-cache
+
+ui:
+	.venv/bin/streamlit run ui/app.py
+
+mcp:
+	$(VERIFIN) mcp
 
 serve:
 	$(VERIFIN) serve

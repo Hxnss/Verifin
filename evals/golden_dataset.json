@@ -36,6 +36,24 @@
     "expect_abstain": false
   },
   {
+    "id": "sql-05",
+    "category": "sql",
+    "question": "Berapa total aset dan laba bersih BMRI pada tahun 2024?",
+    "expected_route": "sql",
+    "expected_numbers": [2427.2, 55.8],
+    "expected_sources": ["BMRI_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "sql-06",
+    "category": "sql",
+    "question": "Bandingkan revenue ASII dan TLKM pada tahun 2024.",
+    "expected_route": "sql",
+    "expected_numbers": [330.9, 150.0],
+    "expected_sources": ["ASII_Annual_Report_2024.pdf", "TLKM_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
     "id": "rag-01",
     "category": "rag",
     "question": "Apa saja faktor risiko utama yang diidentifikasi oleh BBCA pada tahun 2024?",
@@ -76,6 +94,26 @@
     "expect_abstain": false
   },
   {
+    "id": "rag-05",
+    "category": "rag",
+    "question": "Apa strategi utama Telkom Indonesia (TLKM) dalam Fixed-Mobile Convergence dan data center di 2024?",
+    "expected_route": "rag",
+    "expected_keywords": ["Five Bold Moves", "IndiHome", "NeutraDC"],
+    "expected_sources": ["TLKM_Annual_Report_2024.pdf"],
+    "expected_pages": [28],
+    "expect_abstain": false
+  },
+  {
+    "id": "rag-06",
+    "category": "rag",
+    "question": "Apa risiko utama yang dihadapi ICBP terkait nilai tukar dan bahan baku di 2024?",
+    "expected_route": "rag",
+    "expected_keywords": ["foreign exchange", "wheat", "CPO"],
+    "expected_sources": ["ICBP_Annual_Report_2024.pdf"],
+    "expected_pages": [76],
+    "expect_abstain": false
+  },
+  {
     "id": "hybrid-01",
     "category": "hybrid",
     "question": "Berapa pertumbuhan laba bersih BBCA 2023 ke 2024 dan strategi apa yang mendorong performanya?",
@@ -93,6 +131,26 @@
     "expected_numbers": [60.4, 60.6],
     "expected_keywords": ["micro", "provisioning"],
     "expected_sources": ["BBRI_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "hybrid-03",
+    "category": "hybrid",
+    "question": "Bagaimana tren revenue ADRO dari 2022 ke 2024 dan apa strategi transisi hijaunya?",
+    "expected_route": "hybrid",
+    "expected_numbers": [125.5, 83.2],
+    "expected_keywords": ["aluminum", "hydropower"],
+    "expected_sources": ["ADRO_Annual_Report_2024.pdf"],
+    "expect_abstain": false
+  },
+  {
+    "id": "hybrid-04",
+    "category": "hybrid",
+    "question": "Berapa revenue dan laba bersih ASII tahun 2024 serta risiko kompetisi EV apa yang dihadapinya?",
+    "expected_route": "hybrid",
+    "expected_numbers": [330.9, 34.1],
+    "expected_keywords": ["EV", "United Tractors"],
+    "expected_sources": ["ASII_Annual_Report_2024.pdf"],
     "expect_abstain": false
   },
   {

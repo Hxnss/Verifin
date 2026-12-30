@@ -2,14 +2,23 @@ version: 2
 
 models:
   - name: stg_financial_metrics
-    description: "Silver layer: cleaned & standardized financial metrics."
+    description: "Silver layer: cleaned & standardized financial metrics joined with company sectors."
     columns:
       - name: company
+        tests:
+          - not_null
+      - name: sector
         tests:
           - not_null
       - name: fiscal_year
         tests:
           - not_null
+      - name: fiscal_period
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["FY", "Q1", "Q2", "Q3", "Q4"]
       - name: metric_name
         tests:
           - not_null

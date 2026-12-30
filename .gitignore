@@ -26,3 +26,4 @@ dbt_verifin/target/
 dbt_verifin/logs/
 dbt_verifin/dbt_packages/
 dbt_verifin/profiles.yml
+dbt_verifin/.user.yml

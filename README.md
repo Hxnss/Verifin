@@ -74,47 +74,61 @@ Edit `.env` dan isi **salah satu** provider gratis:
 * **Google Gemini Free Tier:** `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-helium`, `GEMINI_FAST_MODEL=gemini-3.5-flash-lite`.
 * **Ollama (100% Lokal):** `LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5:7b`.
 
-### 3. Seed Data Sampel, Uji Agent & Jalankan Eval
+### 3. Jalankan Idempotent Pipeline (8 Saham Blue-Chip BEI + Gold Marts + Quality Gate)
 ```powershell
-verifin seed
-verifin ask "Bandingkan pertumbuhan laba bersih BBCA dan BBRI dari 2023 ke 2024 beserta risikonya"
-python evals/run_eval.py
+# Menjalankan Bronze -> Silver -> Gold -> Quality Gate -> Qdrant Sync secara idempoten (SHA-256)
+verifin pipeline-run
+verifin quality-check
+
+# Coba pertanyaan lintas sektor & rasio keuangan Gold mart!
+verifin ask "Bandingkan ROE dan Net Profit Margin BBCA, BBRI, BMRI, dan BBNI di tahun 2024"
+verifin ask "Sektor mana di BEI yang memiliki rata-rata ROE tertinggi di 2024?"
+verifin ask "Bagaimana tren revenue ADRO 2022-2024 dan strategi transisi hijaunya?"
 ```
 
-### 4. Ingest Data Publik Nyata (SEC EDGAR & PDF Lokal)
+**Dataset Saham Terindeks:**
+* **8 Emiten Blue-Chip BEI (5 Sektor, FY2022–2024, 144 metrik + 16 narasi):** Perbankan (`BBCA`, `BBRI`, `BMRI`, `BBNI`), Telekomunikasi (`TLKM`), Otomotif & Industri (`ASII`), Consumer Goods (`ICBP`), Energi & Transisi Hijau (`ADRO`).
+* **12 Saham Global SEC EDGAR (Gratis tanpa API key):** `AAPL`, `MSFT`, `NVDA`, `GOOGL`, `AMZN`, `META`, `AMD`, `TSLA`, `JPM`, `V`, `WMT`, `KO`.
+
+### 4. Ingest Data Publik Global (SEC EDGAR) & PDF Lokal
 ```powershell
 # Data 10-K publik resmi SEC EDGAR (gratis tanpa API key)
-verifin ingest-sec AAPL NVDA MSFT
+verifin ingest-sec AAPL NVDA MSFT JPM TSLA
 
-# PDF laporan tahunan lokal (misal emiten BEI/IDX)
+# PDF laporan tahunan lokal (atau taruh di data/raw/ lalu jalankan verifin pipeline-run)
 verifin ingest-pdf data/raw/BBCA_AR_2024.pdf --company BBCA --year 2024
 ```
 
-### 5. Jalankan API Server, Demo UI, MCP Server & Quality Checks
+### 5. Jalankan API Server, Demo UI, MCP Server, dbt & Dagster
 ```powershell
 # Lint & Automated Tests
 ruff check src tests evals ui
 pytest -v
 
-# Cold vs Warm Semantic Cache Benchmark
+# Cold vs Warm Semantic Cache Benchmark (18 kasus multi-sektor)
 python evals/run_eval.py --benchmark-cache
 
 # FastAPI REST Server (Swagger UI: http://localhost:8000/docs)
 verifin serve
 
-# Interactive Streamlit Demo UI (Research + Observability Traces + Benchmarks)
+# Interactive 4-Tab Streamlit Demo UI (Research + Market Explorer + Traces + Benchmarks)
 pip install -e ".[prod-ai]"
 streamlit run ui/app.py
 
 # Model Context Protocol (MCP) Server untuk Claude Desktop / Cursor / AI Client
 verifin mcp
+
+# Week 3: dbt Medallion + Dagster Asset Lineage UI
+pip install -e ".[data-eng]"
+cd dbt_verifin && dbt run --profiles-dir . && dbt test --profiles-dir . && cd ..
+dagster dev -m verifin.pipelines.assets
 ```
 
 ---
 
-## Roadmap 3 Minggu
+## Roadmap 3 Minggu (End-to-End Complete)
 - [x] **Week 1 (Core AI):** Dual-path DuckDB + Qdrant, Public SEC/PDF Ingestion, Hybrid Router Agent, Read-Only & Self-Healing SQL, Deterministic Provenance, Abstention, FastAPI & CLI, Unit Tests + CI.
-- [x] **Week 2.1 (Eval Baseline → 100%):** Starter Golden Eval Suite (12 kasus) mencapai **12/12 (100%)** melalui 3 iterasi engineering terukur.
+- [x] **Week 2.1 (Eval Baseline → 100%):** Starter Golden Eval Suite mencapai **12/12 (100%)** melalui 3 iterasi engineering terukur (diperluas ke 18 soal multi-sektor).
 - [x] **Week 2.2 (Semantic Cache + Model Routing + Auto-Failover):** Qdrant Semantic Cache (~10–14 ms Warm Cache Hit), Fast/Strong Model Routing, dan Cross-Provider Failover (Groq ↔ Gemini).
-- [x] **Week 2.3–2.5 (Observability + MCP Server + Demo UI):** Step-by-step Trace Waterfall (JSONL + Langfuse hook + `GET /traces`), `FastMCP` Server (`verifin mcp`), dan 3-tab Streamlit Dashboard ([ui/app.py](ui/app.py)).
-- [ ] **Week 3 (Data Engineering):** `dbt-core` Medallion (Silver → Gold Marts + Custom Quality Tests), Dagster Idempotent Pipelines (SHA-256 hashing + Quality Gate sebelum Qdrant sync), MinIO Bronze Storage.
+- [x] **Week 2.3–2.5 (Observability + MCP Server + Demo UI):** Step-by-step Trace Waterfall (JSONL + Langfuse hook + `GET /traces`), `FastMCP` Server (`verifin mcp`), dan 4-tab Streamlit Dashboard ([ui/app.py](ui/app.py)).
+- [x] **Week 3 (AI-Ready Data Engineering):** Star Schema (`dim_companies` + 8 IDX blue-chips & 12 SEC stocks), `dbt-core` Medallion (`stg_financial_metrics` → `mart_financial_ratios` & `mart_sector_benchmarks`), 3 Custom Accounting SQL Tests, SHA-256 Idempotent Manifest, Data Quality Gate sebelum Qdrant sync, dan Dagster Asset Lineage ([assets.py](src/verifin/pipelines/assets.py)).

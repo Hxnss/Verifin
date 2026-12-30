@@ -2,11 +2,30 @@ version: 2
 
 models:
   - name: mart_financial_ratios
-    description: "Gold analytical mart with net profit margin and YoY growth per company/year."
+    description: "Gold analytical mart with margins, ROE, ROA, Debt-to-Equity, and YoY growth per company/year."
     columns:
       - name: company
         tests:
           - not_null
+      - name: sector
+        tests:
+          - not_null
       - name: fiscal_year
+        tests:
+          - not_null
+      - name: revenue
+        tests:
+          - not_null
+
+  - name: mart_sector_benchmarks
+    description: "Gold sector-level benchmark averages (ROE, margins, YoY growth) per exchange and fiscal year."
+    columns:
+      - name: sector
+        tests:
+          - not_null
+      - name: fiscal_year
+        tests:
+          - not_null
+      - name: company_count
         tests:
           - not_null

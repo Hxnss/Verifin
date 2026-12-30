@@ -1,4 +1,4 @@
-"""DuckDB analytical warehouse for verified structured financial metrics."""
+"""DuckDB analytical warehouse: Star Schema (facts + dim_companies), dbt marts & safe SQL."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import duckdb
 
 from verifin.config import settings
-from verifin.schemas import FinancialMetric
+from verifin.schemas import CompanyProfile, FinancialMetric
 
 # Strict allowlist: only read-only SELECT / WITH queries are permitted from the agent.
 FORBIDDEN_SQL_PATTERN = re.compile(
@@ -18,7 +18,7 @@ FORBIDDEN_SQL_PATTERN = re.compile(
 
 
 class FinancialWarehouse:
-    """Manages structured financial metrics in DuckDB with idempotent upserts & safe SQL."""
+    """Manages Star Schema tables, SHA-256 manifest, Gold dbt marts, and safe read-only SQL."""
 
     def __init__(self, db_path: Path | str | None = None) -> None:
         self.db_path = str(db_path) if db_path is not None else str(settings.duckdb_path)
@@ -27,7 +27,22 @@ class FinancialWarehouse:
         self._conn = duckdb.connect(self.db_path)
         self._init_schema()
 
+    @property
+    def connection(self) -> duckdb.DuckDBPyConnection:
+        return self._conn
+
     def _init_schema(self) -> None:
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS dim_companies (
+                company VARCHAR PRIMARY KEY,
+                company_name VARCHAR NOT NULL,
+                sector VARCHAR NOT NULL,
+                exchange VARCHAR NOT NULL,
+                currency VARCHAR NOT NULL
+            );
+            """
+        )
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS financial_metrics (
@@ -44,6 +59,36 @@ class FinancialWarehouse:
             );
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ingestion_manifest (
+                source_id VARCHAR PRIMARY KEY,
+                source_type VARCHAR NOT NULL,
+                sha256_hash VARCHAR NOT NULL,
+                row_count INTEGER NOT NULL DEFAULT 0,
+                status VARCHAR NOT NULL DEFAULT 'ingested',
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+
+    def upsert_companies(self, companies: list[CompanyProfile]) -> int:
+        """Idempotently upsert Star Schema company dimension rows."""
+        if not companies:
+            return 0
+        rows = [
+            (c.company.upper(), c.company_name, c.sector, c.exchange.upper(), c.currency.upper())
+            for c in companies
+        ]
+        self._conn.executemany(
+            """
+            INSERT OR REPLACE INTO dim_companies (
+                company, company_name, sector, exchange, currency
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        return len(rows)
 
     def upsert_metrics(self, metrics: list[FinancialMetric]) -> int:
         """Idempotently insert or update financial metrics."""
@@ -74,8 +119,16 @@ class FinancialWarehouse:
         )
         return len(rows)
 
+    def _table_exists(self, table_name: str) -> bool:
+        res = self._conn.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = 'main' AND table_name = ?",
+            [table_name],
+        ).fetchone()
+        return bool(res and res[0] > 0)
+
     def get_schema_summary(self) -> str:
-        """Return table schema and available companies/metrics for the Text-to-SQL prompt."""
+        """Return Star Schema + dbt Gold mart metadata for Text-to-SQL & Router prompts."""
         companies = [
             r[0]
             for r in self._conn.execute(
@@ -94,22 +147,48 @@ class FinancialWarehouse:
                 "SELECT DISTINCT fiscal_year FROM financial_metrics ORDER BY fiscal_year"
             ).fetchall()
         ]
-        return (
-            "Table: financial_metrics\n"
-            "Columns:\n"
-            "  - company (VARCHAR): ticker/code, e.g. 'BBCA', 'BBRI', 'AAPL', 'NVDA'\n"
-            "  - company_name (VARCHAR): full legal name\n"
-            "  - fiscal_year (INTEGER): e.g. 2023, 2024, 2025\n"
-            "  - fiscal_period (VARCHAR): 'FY', 'Q1', 'Q2', 'Q3', 'Q4'\n"
-            "  - metric_name (VARCHAR): standardized metric key\n"
-            "  - value (DOUBLE): numeric value\n"
-            "  - unit (VARCHAR): e.g. 'IDR_BILLION', 'USD', 'PERCENT'\n"
-            "  - source_doc (VARCHAR): source filing/PDF filename\n"
-            "  - source_page (INTEGER): page number if available\n"
+        sectors = [
+            r[0]
+            for r in self._conn.execute(
+                "SELECT DISTINCT sector FROM dim_companies ORDER BY sector"
+            ).fetchall()
+        ]
+
+        summary = (
+            "Table 1: financial_metrics (Bronze/Fact table — exact verified figures)\n"
+            "  Columns: company (VARCHAR), company_name (VARCHAR), fiscal_year (INTEGER), "
+            "fiscal_period (VARCHAR: 'FY'), metric_name (VARCHAR), value (DOUBLE), "
+            "unit (VARCHAR: 'IDR_TRILLION' or 'USD'), source_doc (VARCHAR), source_page (INTEGER)\n"
+            "Table 2: dim_companies (Dimension table — sector & exchange metadata)\n"
+            "  Columns: company (VARCHAR), company_name (VARCHAR), sector (VARCHAR), "
+            "exchange (VARCHAR), currency (VARCHAR)\n"
+        )
+
+        if self._table_exists("mart_financial_ratios"):
+            summary += (
+                "Table 3: mart_financial_ratios (Gold dbt mart — precomputed financial ratios & YoY growth)\n"
+                "  Columns: company, company_name, sector, exchange, fiscal_year, unit, "
+                "revenue, operating_income, net_income, total_assets, total_liabilities, "
+                "stockholders_equity, operating_margin_pct, net_profit_margin_pct, "
+                "roe_pct, roa_pct, debt_to_equity_ratio, revenue_yoy_growth_pct, "
+                "net_income_yoy_growth_pct\n"
+            )
+
+        if self._table_exists("mart_sector_benchmarks"):
+            summary += (
+                "Table 4: mart_sector_benchmarks (Gold dbt mart — sector-level averages per year)\n"
+                "  Columns: sector, exchange, fiscal_year, unit, company_count, "
+                "total_sector_revenue, total_sector_net_income, avg_net_profit_margin_pct, "
+                "avg_roe_pct, avg_revenue_yoy_growth_pct\n"
+            )
+
+        summary += (
             f"Available companies: {companies}\n"
+            f"Available sectors: {sectors}\n"
             f"Available fiscal_years: {years}\n"
             f"Available metric_names: {metrics}\n"
         )
+        return summary
 
     def execute_readonly_sql(self, sql: str, max_rows: int = 50) -> list[dict]:
         """Validate and execute a read-only SQL query safely."""
