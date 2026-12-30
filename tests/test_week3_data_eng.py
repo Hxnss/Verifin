@@ -97,14 +97,14 @@ def test_idempotent_pipeline_skips_unchanged_sha256_on_second_run(tmp_path):
     warehouse = FinancialWarehouse(db_path=":memory:")
     vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
     try:
-        # First run: ingests 20 companies, 360 metrics, 40 chunks & passes quality gate
+        # First run: ingests 20 companies, 360 metrics, 60 chunks (40 IDX + 20 Global 10-K) & passes quality gate
         res1 = run_end_to_end_pipeline(
             warehouse=warehouse, vector_store=vs, cfg=cfg, raw_dir=tmp_path, use_dbt=False
         )
         assert res1.idx_seed_skipped is False
         assert res1.companies_upserted == 20
         assert res1.metrics_upserted == 360
-        assert res1.chunks_synced_to_qdrant == 40
+        assert res1.chunks_synced_to_qdrant == 60
         assert res1.quality_gate.passed is True
 
         # Second run with unchanged inputs: SHA-256 manifest skips re-ingestion & re-embedding
@@ -575,6 +575,130 @@ def test_inventory_listing_query_routes_to_sql_and_returns_all_stocks():
     finally:
         wh.close()
         vs.close()
+
+
+def test_global_sec_narratives_cover_top_10_us_stocks():
+    from verifin.ingestion.sec_fetcher import get_global_sec_narratives
+
+    chunks = get_global_sec_narratives()
+    assert len(chunks) == 20
+    tickers = {c.company for c in chunks}
+    assert tickers == {"AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "JPM", "V", "JNJ"}
+    assert all(c.page_number >= 1 and len(c.text) > 80 for c in chunks)
+
+
+def test_multiturn_followup_resolves_previous_ticker_context():
+    from verifin.agent.orchestrator import VeriFinAgent
+
+    cfg = Settings(qdrant_mode="memory", enable_semantic_cache=False)
+    wh = FinancialWarehouse(db_path=":memory:")
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    try:
+        wh.upsert_companies(get_sample_companies())
+        agent = VeriFinAgent(warehouse=wh, vector_store=vs, cfg=cfg)
+
+        history = [
+            {
+                "question": "Bagaimana kinerja laba bersih ADRO pada 2024?",
+                "answer": "Laba bersih ADRO tercatat stabil dengan strategi transisi energi hijau.",
+            }
+        ]
+        # Elliptic Indonesian follow-up inherits ADRO deterministically
+        resolved = agent._resolve_followup_question("Lalu apa risiko utamanya?", history)
+        assert "ADRO" in resolved
+
+        # Comparison follow-up with 1 new ticker inherits previous ticker too
+        resolved_cmp = agent._resolve_followup_question("Bandingkan dengan PTBA", history)
+        assert "ADRO" in resolved_cmp and "PTBA" in resolved_cmp
+
+        # Completely unrelated out-of-scope question must NOT inherit ticker
+        untouched = agent._resolve_followup_question("Berikan resep rendang daging khas Padang.", history)
+        assert "ADRO" not in untouched
+    finally:
+        wh.close()
+        vs.close()
+
+
+def _build_minimal_pdf_bytes(text: str) -> bytes:
+    """Create a valid minimal 1-page PDF 1.4 document with extractable text for testing."""
+    safe_text = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream = f"BT /F1 12 Tf 72 720 Td ({safe_text}) Tj ET".encode("latin-1")
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+        f"4 0 obj << /Length {len(stream)} >> stream\n".encode("latin-1") + stream + b"\nendstream endobj\n",
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("latin-1"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+    out.extend(
+        f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1")
+    )
+    return bytes(out)
+
+
+def test_pdf_upload_endpoint_indexes_and_deduplicates_sha256(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from verifin.agent.orchestrator import VeriFinAgent
+    from verifin.api import main as api_main
+
+    cfg = Settings(qdrant_mode="memory", enable_semantic_cache=True, data_dir=tmp_path)
+    wh = FinancialWarehouse(db_path=":memory:")
+    vs = NarrativeVectorStore(cfg=cfg, use_fastembed=False)
+    monkeypatch.setattr(api_main, "settings", cfg)
+    try:
+        api_main.state.warehouse = wh
+        api_main.state.vector_store = vs
+        api_main.state.agent = VeriFinAgent(warehouse=wh, vector_store=vs, cfg=cfg)
+
+        client = TestClient(api_main.app)
+        pdf_bytes = _build_minimal_pdf_bytes(
+            "Laporan Tahunan BBCA 2024: Strategi ekspansi kredit berkualitas dan perbankan digital myBCA."
+        )
+
+        # 1st upload: indexed & recorded in SHA-256 manifest
+        r1 = client.post(
+            "/api/upload-pdf",
+            files={"file": ("BBCA_Custom_2024.pdf", pdf_bytes, "application/pdf")},
+            data={"company": "BBCA", "fiscal_year": "2024", "section": "annual_report"},
+        )
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()
+        assert d1["status"] == "synced"
+        assert d1["chunks_upserted"] >= 1
+        assert d1["company"] == "BBCA"
+
+        # 2nd identical upload: skipped automatically by SHA-256 idempotency guard
+        r2 = client.post(
+            "/api/upload-pdf",
+            files={"file": ("BBCA_Custom_2024.pdf", pdf_bytes, "application/pdf")},
+            data={"company": "BBCA", "fiscal_year": "2024", "section": "annual_report"},
+        )
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["status"] == "skipped"
+        assert d2["chunks_upserted"] == 0
+
+        # Non-PDF rejected with 400
+        r3 = client.post(
+            "/api/upload-pdf",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+            data={"company": "BBCA", "fiscal_year": "2024"},
+        )
+        assert r3.status_code == 400
+    finally:
+        wh.close()
+        vs.close()
+
 
 
 

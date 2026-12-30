@@ -8,7 +8,7 @@ on:
 
 jobs:
   lint-and-test:
-    name: Ruff Lint & Pytest (19 Tests)
+    name: Ruff Lint & Pytest (25 Tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
           uv venv
           uv pip install --python .venv/bin/python -e "." dbt-core dbt-duckdb
 
-      - name: Seed DuckDB Bronze Warehouse (8 Multi-Sector IDX Stocks)
+      - name: Seed DuckDB Bronze Warehouse (20 Multi-Sector IDX Stocks)
         run: |
           .venv/bin/python - <<'EOF'
           from verifin.config import settings

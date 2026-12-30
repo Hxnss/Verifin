@@ -82,14 +82,14 @@ flowchart TD
 | `src/verifin/llm.py` | `FreeLLMClient` untuk **Groq**, **Gemini**, & **Ollama** dengan *native structured output*, *auto-unwrap*, *repair retry*, `max_tokens` cap, *fast/strong routing*, & *cross-provider auto-failover*. |
 | `src/verifin/storage/warehouse.py` | DuckDB Star Schema (`dim_companies` + `financial_metrics` + `ingestion_manifest`) + deteksi otomatis Gold dbt marts + guardrail ketat *read-only SQL*. |
 | `src/verifin/storage/vector_store.py` | Qdrant + embedding lokal gratis (`FastEmbed`) dengan filter metadata dan *hybrid lexical+dense reranking*. |
-| `src/verifin/ingestion/` | `sec_fetcher.py` (12 saham global SEC EDGAR gratis tanpa key), `pdf_parser.py` (chunk PDF bernomor halaman), `sample_seed.py` (8 emiten blue-chip BEI lintas 5 sektor, 144 metrik FY2022–2024 & 16 narasi). |
-| `src/verifin/cache/` | `semantic_cache.py` (Qdrant Semantic Cache ~10–14 ms + auto-invalidation) & `router.py` (Fast/Strong Model Router + Failover Chain). |
+| `src/verifin/ingestion/` | `sec_fetcher.py` (30 ticker utama SEC EDGAR + lookup dinamis ~10.000 emiten AS + 20 narasi 10-K terkurasi), `pdf_parser.py` (chunk PDF bernomor halaman), `sample_seed.py` (20 emiten blue-chip BEI lintas 8 sektor, 360 metrik FY2022–2024 & 40 narasi). |
+| `src/verifin/cache/` | `semantic_cache.py` (Qdrant Semantic Cache ~11,5 ms avg / 13,5 ms p95 + auto-invalidation) & `router.py` (Fast/Strong Model Router + Failover Chain). |
 | `src/verifin/observability/` | `tracer.py`: step-by-step timed spans ke `data/traces/traces.jsonl` + opsional auto-export ke **Langfuse**. |
 | `src/verifin/mcp_server/` | `server.py`: **FastMCP Server** (`verifin mcp`) mengekspos 4 tool terverifikasi ke Claude Desktop / Cursor / AI client. |
-| `src/verifin/agent/orchestrator.py` | `VeriFinAgent`: Cache, Router, Self-Healing Text-to-SQL, Multi-Company Guardrail, Provenance Fallback, Hybrid RAG, Tracing, & Abstention. |
+| `src/verifin/agent/orchestrator.py` | `VeriFinAgent`: Cache, Multi-Turn Follow-up Context Resolver, Inventory SQL Fast-Path, Self-Healing Text-to-SQL, Multi-Company Guardrail, Provenance Fallback, Hybrid RAG, Tracing, & Abstention. |
 | `src/verifin/pipelines/` & `dbt_verifin/` | `manifest.py` (SHA-256 deduplication), `quality_gate.py` (validasi akuntansi `Assets = Liabilities + Equity`), `runner.py`, `assets.py` (Dagster Lineage), dan `dbt_verifin/` (Silver → Gold `mart_financial_ratios` & `mart_sector_benchmarks`). |
-| `src/verifin/api/main.py`, `cli.py`, & `ui/app.py` | FastAPI REST endpoints (`/query`, `/traces`, `/quality-check`, `/pipeline/run`, `/cache/*`), CLI `verifin`, dan 4-tab Streamlit Demo Dashboard. |
-| `evals/` & `tests/` | `golden_dataset.json` (18 soal multi-sektor) + Cold vs Warm benchmark runner + 19 unit test offline + dual-job GitHub Actions CI (Pytest + dbt tests). |
+| `src/verifin/api/` & `cli.py` | FastAPI REST & **Carbon-Obsidian Dark Terminal Web UI** (`verifin serve` → `http://localhost:8000` + `/api/upload-pdf`, Head-to-Head Base-100 Comparator, Sector Scorecard, CSV/Markdown export, Live Watchlist Tape, Trace Waterfall), plus CLI `verifin` dan legacy `ui/app.py`. |
+| `evals/` & `tests/` | `golden_dataset.json` (18 soal multi-sektor) + Cold vs Warm benchmark runner + 25 unit/integration tests offline + dual-job GitHub Actions CI (Pytest + dbt tests). |
 
 ---
 
@@ -114,9 +114,9 @@ flowchart TD
 
 ---
 
-## 7. Status Penyelesaian (4-Phase End-to-End Blueprint Complete)
+## 7. Status Penyelesaian (End-to-End Portfolio Blueprint Complete)
 
 1. **Fase 1 (Core AI) — Selesai:** Dual-path DuckDB + Qdrant, Hybrid Router, Self-Healing SQL, Deterministic Provenance, Abstention, FastAPI & CLI.
-2. **Fase 2 (Production AI) — Selesai:** Golden Eval 100% (diperluas ke 18 soal multi-sektor), Semantic Cache (~11.5 ms avg / 13.5 ms p95), Model Routing & Auto-Failover, Step Tracing (`traces.jsonl` + Langfuse), MCP Server (`FastMCP`), dan 4-Tab Streamlit Dashboard.
-3. **Fase 3 (Data Engineering) — Selesai:** Star Schema (8 emiten blue-chip BEI lintas 5 sektor + 12 saham global SEC EDGAR), `dbt-core` Medallion (`mart_financial_ratios` & `mart_sector_benchmarks`, 18/18 tests), SHA-256 Idempotent Manifest, Data Quality Gate (sukses menangkap & memperbaiki 11 bug neraca komparatif SEC XBRL di PR #6), dan Dagster Asset Lineage.
-4. **Fase 4 (Portfolio Packaging & Career Kit) — Selesai:** README portfolio-ready dengan badge CI & war story, dual-job CI (`pytest` + `dbt test` + `quality-check`), serta paket siap lamar di [docs/PORTFOLIO_KIT.md](PORTFOLIO_KIT.md) (CV bullets ATS, LinkedIn post ID/EN, skrip demo 90 detik, interview cheat-sheet, & template freelance).
+2. **Fase 2 (Production AI) — Selesai:** Golden Eval 100% (diperluas ke 18 soal multi-sektor), Semantic Cache (~11.5 ms avg / 13.5 ms p95), Model Routing & Auto-Failover, Step Tracing (`traces.jsonl` + Langfuse), dan MCP Server (`FastMCP`).
+3. **Fase 3 (Data Engineering & Scale) — Selesai:** Star Schema **50 emiten built-in** (**20 blue-chip BEI lintas 8 sektor** + **30 ticker utama SEC EDGAR** + lookup dinamis ~10.000 emiten AS + 60 narasi bersitasi), `dbt-core` Medallion (`mart_financial_ratios` & `mart_sector_benchmarks`, 18/18 tests), SHA-256 Idempotent Manifest, Data Quality Gate (menangkap & memperbaiki 11 bug neraca komparatif SEC XBRL + rekonsiliasi bank & mezzanine equity), dan Dagster Asset Lineage.
+4. **Fase 4 (Dark Terminal Web Studio & Career Kit) — Selesai:** Custom **Carbon-Obsidian Dark Financial Terminal** SPA dilayani langsung oleh FastAPI (`verifin serve`, zero Node.js, zero CDN chart) dengan **Head-to-Head Base-100 Stock Comparator**, **Sector Scorecard & Panduan Rasio Awam**, **Drag-and-Drop PDF Upload**, **Multi-Turn Follow-Up Context**, **CSV & Markdown Export**, dual-job CI (25 Pytest + 18 dbt tests + 5/5 Quality Gate), serta paket karier lengkap di [docs/PORTFOLIO_KIT.md](PORTFOLIO_KIT.md).

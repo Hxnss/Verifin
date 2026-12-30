@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -22,9 +24,10 @@ from verifin.ingestion.sample_seed import (
 from verifin.ingestion.sec_fetcher import (
     TICKER_TO_CIK,
     fetch_sec_financial_metrics,
+    get_global_sec_narratives,
     get_sec_company_profile,
 )
-from verifin.pipelines.manifest import IngestionManifest
+from verifin.pipelines.manifest import IngestionManifest, compute_bytes_hash
 from verifin.pipelines.quality_gate import run_data_quality_gate
 from verifin.pipelines.runner import materialize_gold_marts_sql, run_end_to_end_pipeline
 from verifin.schemas import QueryResponse
@@ -56,7 +59,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="VeriFin — Verified Financial & Regulatory Intelligence Engine",
-    version="0.4.0",
+    version="0.5.0",
     description="Hybrid Text-to-SQL (DuckDB + dbt) + Hybrid RAG (Qdrant) with citations & quality gates.",
     lifespan=lifespan,
 )
@@ -72,6 +75,10 @@ class QueryRequest(BaseModel):
         examples=["Bandingkan ROE dan Net Profit Margin 4 bank besar BEI di tahun 2024"],
     )
     use_cache: bool = Field(default=True, description="Set false to bypass semantic cache")
+    history: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Optional recent conversation turns for multi-turn follow-up resolution",
+    )
 
 
 class SECIngestRequest(BaseModel):
@@ -366,11 +373,12 @@ def pipeline_run_endpoint() -> dict:
 
 @app.post("/ingest/seed-sample")
 def ingest_sample_data() -> dict:
-    """Load 8 multi-sector IDX blue-chip companies, 144 metrics & 16 narratives + Gold marts."""
+    """Load 20 multi-sector IDX blue-chip companies, 360 metrics & 60 narratives + Gold marts."""
     companies_count = state.warehouse.upsert_companies(get_sample_companies())
     metrics_count = state.warehouse.upsert_metrics(get_sample_metrics())
     materialize_gold_marts_sql(state.warehouse)
-    chunks_count = state.vector_store.upsert_chunks(get_sample_narratives())
+    all_narratives = [*get_sample_narratives(), *get_global_sec_narratives()]
+    chunks_count = state.vector_store.upsert_chunks(all_narratives)
     _invalidate_cache()
     return {
         "status": "seeded",
@@ -385,21 +393,35 @@ def ingest_sec_filings(req: SECIngestRequest) -> dict:
     """Fetch public 10-K financial metrics directly from SEC EDGAR (no API key required)."""
     total = 0
     details: dict[str, int] = {}
+    ingested_upper: set[str] = set()
     for ticker in req.tickers:
         try:
             profile = get_sec_company_profile(ticker)
             state.warehouse.upsert_companies([profile])
             metrics = fetch_sec_financial_metrics(ticker, years=req.years)
             count = state.warehouse.upsert_metrics(metrics)
-            details[ticker.upper()] = count
+            sym = ticker.upper()
+            details[sym] = count
+            ingested_upper.add(sym)
             total += count
         except Exception as exc:
             raise HTTPException(
                 status_code=400, detail=f"Failed ingesting {ticker}: {exc}"
             ) from exc
     materialize_gold_marts_sql(state.warehouse)
+    # Also sync matching curated 10-K narratives into Qdrant for Hybrid queries on global US stocks
+    matching_narratives = [
+        n for n in get_global_sec_narratives() if n.company.upper() in ingested_upper
+    ]
+    if matching_narratives:
+        state.vector_store.upsert_chunks(matching_narratives)
     _invalidate_cache()
-    return {"status": "ok", "total_metrics_upserted": total, "by_ticker": details}
+    return {
+        "status": "ok",
+        "total_metrics_upserted": total,
+        "narratives_synced": len(matching_narratives),
+        "by_ticker": details,
+    }
 
 
 @app.post("/ingest/pdf")
@@ -419,10 +441,88 @@ def ingest_local_pdf(req: PDFIngestRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/upload-pdf")
+async def upload_pdf_endpoint(
+    file: Annotated[UploadFile, File(...)],
+    company: Annotated[str, Form(...)],
+    fiscal_year: Annotated[int, Form(...)] = 2024,
+    section: Annotated[str, Form(...)] = "annual_report",
+) -> dict:
+    """Upload a PDF from the browser, hash with SHA-256, chunk by page, and index into Qdrant."""
+    orig_name = Path(file.filename or "document.pdf").name
+    if not orig_name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Hanya file berformat .pdf yang didukung.")
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(status_code=400, detail="File PDF kosong.")
+    if len(payload) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Ukuran file maksimal 25 MB.")
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", orig_name)
+    file_hash = compute_bytes_hash(payload)
+    manifest = IngestionManifest(state.warehouse)
+    source_id = f"pdf:{safe_name}"
+
+    if not manifest.has_changed(source_id, file_hash):
+        return {
+            "status": "skipped",
+            "filename": safe_name,
+            "sha256": file_hash,
+            "chunks_upserted": 0,
+            "company": company.upper().strip(),
+            "fiscal_year": fiscal_year,
+            "message": "Hash SHA-256 identik — dokumen sudah terindeks sebelumnya.",
+        }
+
+    raw_dir = settings.data_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    saved_path = raw_dir / safe_name
+    saved_path.write_bytes(payload)
+
+    try:
+        chunks = parse_pdf_to_chunks(
+            pdf_path=saved_path,
+            company=company.upper().strip(),
+            fiscal_year=fiscal_year,
+            section=section.strip() or "annual_report",
+        )
+        if not chunks:
+            raise HTTPException(
+                status_code=400,
+                detail="Tidak ada teks yang dapat diekstrak dari PDF (mungkin hasil scan gambar).",
+            )
+        count = state.vector_store.upsert_chunks(chunks)
+        manifest.record(
+            source_id=source_id,
+            source_type="pdf_upload",
+            sha256_hash=file_hash,
+            row_count=count,
+            status="synced",
+        )
+        _invalidate_cache()
+        return {
+            "status": "synced",
+            "filename": safe_name,
+            "sha256": file_hash,
+            "chunks_upserted": count,
+            "company": company.upper().strip(),
+            "fiscal_year": fiscal_year,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Gagal memproses PDF: {exc}") from exc
+
+
 @app.post("/query", response_model=QueryResponse)
 def query_agent(req: QueryRequest) -> QueryResponse:
     """Ask a financial or regulatory question using the Hybrid SQL + RAG Agent."""
     try:
-        return state.agent.query(req.question, use_cache=req.use_cache)
+        return state.agent.query(
+            req.question,
+            use_cache=req.use_cache,
+            history=req.history,
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc

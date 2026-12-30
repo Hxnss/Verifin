@@ -189,9 +189,11 @@ def run_end_to_end_pipeline(
 
     companies = get_sample_companies()
     metrics = get_sample_metrics()
-    narratives = get_sample_narratives()
+    from verifin.ingestion.sec_fetcher import get_global_sec_narratives
 
-    # 1. Idempotent SHA-256 check on built-in multi-sector IDX dataset
+    narratives = [*get_sample_narratives(), *get_global_sec_narratives()]
+
+    # 1. Idempotent SHA-256 check on built-in multi-sector IDX + global 10-K narrative seed
     seed_payload = json.dumps(
         {
             "companies": [c.model_dump() for c in companies],

@@ -320,13 +320,88 @@ class VeriFinAgent:
         ]
         return hits, citations
 
-    def query(self, question: str, use_cache: bool = True) -> QueryResponse:
+    def _resolve_followup_question(
+        self,
+        question: str,
+        history: list[dict[str, str]] | None,
+    ) -> str:
+        """Resolve elliptic follow-up pronouns (e.g. 'risikonya', 'bandingkan dengan PTBA') using recent turns."""
+        if not history:
+            return question
+
+        known_rows = self.warehouse.execute_readonly_sql(
+            "SELECT DISTINCT UPPER(company) AS company FROM dim_companies",
+            max_rows=200,
+        )
+        known_tickers = {str(r["company"]) for r in known_rows if r.get("company")}
+        if not known_tickers:
+            return question
+
+        def _extract_tickers(text: str) -> list[str]:
+            tokens = re.findall(r"\b[A-Za-z]{1,6}\b", text)
+            found: list[str] = []
+            for tok in tokens:
+                up = tok.upper()
+                if up in known_tickers and up not in found:
+                    found.append(up)
+            return found
+
+        curr_tickers = _extract_tickers(question)
+        followup_cue = bool(
+            re.search(
+                r"(nya\b|\btersebut\b|\bsaham\s+itu\b|\bperusahaan\s+itu\b|\bmereka\b|"
+                r"\bbandingkan\s+dengan\b|\bdibanding\b|\bkalau\b|\bbagaimana\s+dengan\b|"
+                r"\bits\b|\btheir\b|\bcompare\s+it\b|\bwhat\s+about\b)",
+                question,
+                flags=re.IGNORECASE,
+            )
+        )
+        is_short_elliptic = len(question.split()) <= 8 and not curr_tickers
+        if not followup_cue and not is_short_elliptic:
+            return question
+
+        if _is_inventory_listing_query(question):
+            return question
+        finance_signal = bool(
+            re.search(
+                r"\b(risiko|risk|strategi|strategy|laba|profit|revenue|pendapatan|roe|roa|"
+                r"margin|der|utang|aset|ekuitas|neraca|yoy|tumbuh|growth|bandingkan|compare|"
+                r"saham|emiten|kinerja|ekspansi|dividen|sektor|tahun|202\d)\b",
+                question,
+                flags=re.IGNORECASE,
+            )
+        )
+        if not followup_cue and not finance_signal:
+            return question
+
+        prev_tickers: list[str] = []
+        for turn in reversed(history[-3:]):
+            prev_q = str(turn.get("question", ""))
+            prev_a = str(turn.get("answer", ""))
+            candidates = _extract_tickers(prev_q) or _extract_tickers(prev_a)
+            if candidates:
+                prev_tickers = candidates
+                break
+
+        missing_prev = [t for t in prev_tickers if t not in curr_tickers]
+        if not missing_prev:
+            return question
+
+        return f"{question} (Konteks lanjutan terkait emiten: {', '.join(missing_prev)})"
+
+    def query(
+        self,
+        question: str,
+        use_cache: bool = True,
+        history: list[dict[str, str]] | None = None,
+    ) -> QueryResponse:
         """Execute end-to-end cached + routed Hybrid SQL & RAG pipeline with tracing."""
-        session = self.tracer.start_trace(question)
+        effective_question = self._resolve_followup_question(question, history)
+        session = self.tracer.start_trace(effective_question)
 
         if use_cache and self.cache is not None:
             with session.span("semantic_cache_lookup") as meta:
-                cached = self.cache.lookup(question)
+                cached = self.cache.lookup(effective_question)
                 meta["hit"] = cached is not None
                 if cached is not None:
                     meta["similarity"] = cached.cache_similarity
@@ -335,7 +410,7 @@ class VeriFinAgent:
 
         start = time.perf_counter()
         with session.span("route_question") as meta:
-            decision = self.route_question(question)
+            decision = self.route_question(effective_question)
             meta["route"] = decision.route
             meta["companies"] = decision.companies
             meta["fiscal_years"] = decision.fiscal_years
@@ -358,7 +433,7 @@ class VeriFinAgent:
                 latency_ms=round(latency, 2),
             )
             if use_cache and self.cache is not None:
-                self.cache.store(question, response)
+                self.cache.store(effective_question, response)
             return self.tracer.record(session, response)
 
         sql_query: str | None = None
@@ -369,7 +444,7 @@ class VeriFinAgent:
         if decision.route in ("sql", "hybrid"):
             with session.span("sql_tool") as meta:
                 sql_query, sql_rows, sql_cits = self.run_sql_path(
-                    question,
+                    effective_question,
                     companies=decision.companies,
                     fiscal_years=decision.fiscal_years,
                 )
@@ -380,7 +455,7 @@ class VeriFinAgent:
         if decision.route in ("rag", "hybrid"):
             with session.span("rag_tool") as meta:
                 rag_hits, rag_cits = self.run_rag_path(
-                    question=question,
+                    question=effective_question,
                     companies=decision.companies,
                     fiscal_years=decision.fiscal_years,
                 )
@@ -410,7 +485,10 @@ class VeriFinAgent:
             )
             return self.tracer.record(session, response)
 
-        evidence_parts = [f"User Question: {question}", f"Route Selected: {decision.route}"]
+        evidence_parts = [
+            f"User Question: {effective_question}",
+            f"Route Selected: {decision.route}",
+        ]
         if sql_rows is not None:
             sql_sources_text = "\n".join(
                 f"- [{c.source_doc}, p. {c.page_number}] ({c.company} FY{c.fiscal_year})"
@@ -458,5 +536,5 @@ class VeriFinAgent:
             latency_ms=round(latency, 2),
         )
         if use_cache and self.cache is not None:
-            self.cache.store(question, response)
+            self.cache.store(effective_question, response)
         return self.tracer.record(session, response)

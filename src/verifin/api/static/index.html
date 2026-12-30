@@ -19,7 +19,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.5.0" />
   </head>
   <body>
     <!-- Mobile Top Bar -->
@@ -40,7 +40,7 @@
             <div class="brand-emblem">V</div>
             <div>
               <div class="brand-name">VeriFin</div>
-              <div class="brand-version">v0.4 · DuckDB + Qdrant</div>
+              <div class="brand-version">v0.5 · DuckDB + Qdrant</div>
             </div>
           </div>
           <p class="brand-tagline">
@@ -258,9 +258,14 @@
             <div>
               <h2 class="page-title">Tanya Data</h2>
               <p class="page-subtitle">
-                Tanyakan perbandingan rasio, tren pendapatan, atau isi laporan tahunan. Jawaban disertai query SQL yang
-                dijalankan, tabel hasil, dan sumber kutipan agar mudah diverifikasi.
+                Tanyakan perbandingan rasio, tren pendapatan, atau isi laporan tahunan. Mendukung pertanyaan lanjutan
+                dalam sesi aktif, ekspor jawaban, serta verifikasi query SQL dan kutipan halaman.
               </p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-jump-upload-pdf" class="btn btn-sm" type="button">
+                + Unggah PDF
+              </button>
             </div>
           </header>
 
@@ -331,6 +336,14 @@
                   <span>Pakai Semantic Cache</span>
                 </label>
               </div>
+
+              <div id="context-session-bar" class="context-session-bar" style="display:none;">
+                <div class="context-session-info">
+                  <span class="context-dot"></span>
+                  <span id="context-session-text">Konteks sesi aktif — Anda bisa langsung mengajukan pertanyaan lanjutan.</span>
+                </div>
+                <button id="btn-reset-session" class="btn btn-sm" type="button">Reset Sesi</button>
+              </div>
             </div>
 
             <!-- Result Workspace -->
@@ -341,6 +354,7 @@
                     <h3 class="surface-title">Hasil Jawaban</h3>
                     <p id="result-question-echo" class="surface-desc"></p>
                   </div>
+                  <button id="export-md-btn" class="btn btn-sm" type="button">Ekspor .md</button>
                 </div>
                 <div id="result-meta-strip" class="meta-strip"></div>
                 <div id="result-abstain-banner" class="abstain-notice" style="display:none;">
@@ -356,6 +370,9 @@
                       <h3 class="surface-title">Query SQL &amp; Data Mentah</h3>
                       <p class="surface-desc">Dieksekusi read-only pada tabel DuckDB.</p>
                     </div>
+                    <button id="export-sql-csv-btn" class="btn btn-sm" type="button" style="display:none;">
+                      Unduh CSV
+                    </button>
                   </div>
                   <div class="code-block-wrap">
                     <div class="code-block-head">
@@ -444,6 +461,41 @@
             <!-- Unified Auto-Summary Strip -->
             <div id="market-insights-strip" class="insight-strip"></div>
 
+            <!-- Head-to-Head Stock Comparator (2–4 Stocks, Base 100 Growth + Plain-Language Health Card) -->
+            <div id="comparator-card" class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Bandingkan 2–4 Saham (Pertumbuhan Terindeks)</h3>
+                  <p class="surface-desc">
+                    Semua saham dimulai dari <strong>100</strong> di tahun awal agar kecepatan tumbuh mudah dibandingkan
+                    meski ukuran perusahaan atau mata uangnya (IDR vs USD) berbeda.
+                  </p>
+                </div>
+                <div class="header-actions">
+                  <div class="metric-tabs" id="compare-metric-tabs" role="tablist" aria-label="Pilih metrik pertumbuhan">
+                    <button class="metric-tab-btn is-active" data-compare-metric="net_income" type="button">
+                      Laba Bersih
+                    </button>
+                    <button class="metric-tab-btn" data-compare-metric="revenue" type="button">
+                      Pendapatan
+                    </button>
+                  </div>
+                  <button id="btn-compare-ask-ai" class="btn btn-primary btn-sm" type="button">
+                    Minta Kesimpulan AI
+                  </button>
+                </div>
+              </div>
+
+              <div id="compare-ticker-picker" class="comparator-picker" aria-label="Pilih 2 sampai 4 emiten"></div>
+
+              <div class="comparator-grid">
+                <div>
+                  <div id="indexed-growth-chart" class="chart-host" style="min-height:270px;"></div>
+                </div>
+                <div id="compare-health-table" class="table-scroll"></div>
+              </div>
+            </div>
+
             <!-- 2 Charts -->
             <div class="two-col">
               <div class="surface">
@@ -467,11 +519,73 @@
                   <div>
                     <h3 class="surface-title">Sebaran Net Margin vs ROE</h3>
                     <p class="surface-desc">
-                      Garis putus-putus menandai rata-rata; kuadran kanan atas di atas rata-rata keduanya.
+                      Kanan atas = bisnis efisien sekaligus produktif menghasilkan laba dari modalnya.
                     </p>
                   </div>
                 </div>
                 <div id="scatter-matrix-chart" class="chart-host"></div>
+              </div>
+            </div>
+
+            <!-- Beginner-Friendly Sector Scorecard + Plain-Indonesian Reading Guide -->
+            <div class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Perbandingan Lintas Sektor</h3>
+                  <p class="surface-desc">
+                    Rata-rata profitabilitas tiap industri. Klik salah satu sektor untuk menyaring daftar emiten.
+                  </p>
+                </div>
+                <div class="chart-legend">
+                  <span><span class="legend-dot" style="background:#22B588;"></span>Rata-rata ROE (%)</span>
+                  <span><span class="legend-dot" style="background:#D9A441;"></span>Rata-rata Net Margin (%)</span>
+                </div>
+              </div>
+
+              <div class="sector-guide-grid">
+                <div id="sector-scorecard-chart" class="chart-host" style="min-height:260px;"></div>
+                <div class="glossary-list" aria-label="Panduan membaca rasio keuangan">
+                  <div class="glossary-item">
+                    <div class="glossary-term">
+                      <span>ROE (Return on Equity)</span>
+                      <span class="exchange-badge idx">Makin Tinggi Makin Baik</span>
+                    </div>
+                    <p class="glossary-desc">
+                      Mengukur seberapa besar laba yang dihasilkan dari setiap Rp 100 modal sendiri. ROE 20% berarti
+                      modal Rp 100 menghasilkan laba Rp 20 dalam setahun.
+                    </p>
+                  </div>
+                  <div class="glossary-item">
+                    <div class="glossary-term">
+                      <span>Net Margin (NPM)</span>
+                      <span class="exchange-badge us">Efisiensi Bisnis</span>
+                    </div>
+                    <p class="glossary-desc">
+                      Sisa laba bersih dari setiap Rp 100 pendapatan setelah dikurangi semua biaya dan pajak. Net Margin
+                      30% artinya Rp 30 masuk jadi laba bersih.
+                    </p>
+                  </div>
+                  <div class="glossary-item">
+                    <div class="glossary-term">
+                      <span>DER (Utang / Modal)</span>
+                      <span class="exchange-badge idx">Risiko Utang</span>
+                    </div>
+                    <p class="glossary-desc">
+                      Perbandingan total utang terhadap modal sendiri. Pada bisnis non-bank, angka di bawah 1,0x biasanya
+                      lebih konservatif; pada bank, angka tinggi wajar karena dana nasabah dicatat sebagai kewajiban.
+                    </p>
+                  </div>
+                  <div class="glossary-item">
+                    <div class="glossary-term">
+                      <span>Pertumbuhan YoY</span>
+                      <span class="exchange-badge us">Momentum</span>
+                    </div>
+                    <p class="glossary-desc">
+                      Persentase kenaikan atau penurunan laba dibanding tahun sebelumnya. Positif berarti bisnis masih
+                      tumbuh, negatif berarti laba sedang tertekan.
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -496,6 +610,7 @@
                   <h3 class="surface-title">Tabel Rasio Keuangan</h3>
                   <p class="surface-desc">Klik baris untuk berpindah ke detail emiten.</p>
                 </div>
+                <button id="export-market-csv-btn" class="btn btn-sm" type="button">Unduh CSV</button>
               </div>
               <div id="market-ratios-table" class="table-scroll"></div>
             </div>
@@ -563,6 +678,66 @@
                 <span id="quality-overall-badge" class="status-badge pass">—</span>
               </div>
               <div id="quality-contracts-list" class="contract-list"></div>
+            </div>
+
+            <div id="pdf-upload-card" class="surface">
+              <div class="surface-header">
+                <div>
+                  <h3 class="surface-title">Unggah Dokumen PDF (Indeks Qdrant)</h3>
+                  <p class="surface-desc">
+                    Tambahkan laporan tahunan, prospektus, atau regulasi PDF (maks. 25 MB). File dicek dengan hash
+                    SHA-256, dipecah per halaman, lalu langsung bisa ditanyakan beserta nomor halamannya.
+                  </p>
+                </div>
+              </div>
+              <form id="pdf-upload-form">
+                <div id="pdf-dropzone" class="pdf-dropzone" role="button" tabindex="0">
+                  <input id="pdf-file-input" type="file" accept=".pdf,application/pdf" style="display:none;" />
+                  <div id="pdf-dropzone-title" class="pdf-dropzone-title">
+                    Tarik &amp; lepas file PDF di sini, atau klik untuk memilih file
+                  </div>
+                  <div id="pdf-dropzone-sub" class="pdf-dropzone-sub">
+                    Hanya format <code>.pdf</code> · Duplikat dengan isi identik dilewati otomatis
+                  </div>
+                </div>
+                <div class="pdf-form-row">
+                  <div class="pdf-field">
+                    <label for="pdf-company-input">Kode Emiten / Lembaga</label>
+                    <input
+                      id="pdf-company-input"
+                      class="text-input"
+                      type="text"
+                      placeholder="Contoh: BBCA, TLKM, OJK"
+                      value="GENERAL"
+                      required
+                    />
+                  </div>
+                  <div class="pdf-field">
+                    <label for="pdf-year-input">Tahun Fiskal</label>
+                    <input
+                      id="pdf-year-input"
+                      class="text-input mono"
+                      type="number"
+                      min="1995"
+                      max="2035"
+                      value="2024"
+                      required
+                    />
+                  </div>
+                  <div class="pdf-field">
+                    <label for="pdf-category-select">Kategori Dokumen</label>
+                    <select id="pdf-category-select" class="select-input">
+                      <option value="annual_report">Annual Report</option>
+                      <option value="financial_statement">Financial Statement</option>
+                      <option value="regulation">Regulasi / POJK</option>
+                    </select>
+                  </div>
+                  <button id="pdf-upload-btn" class="btn btn-primary" type="submit">
+                    Unggah &amp; Indeks
+                  </button>
+                </div>
+                <div id="pdf-upload-status" class="pdf-status-banner" style="display:none;"></div>
+              </form>
             </div>
 
             <div class="surface">
@@ -657,7 +832,7 @@
     <div id="chart-tooltip" class="chart-tooltip" role="tooltip"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="/static/charts.js"></script>
-    <script src="/static/app.js"></script>
+    <script src="/static/charts.js?v=0.5.0"></script>
+    <script src="/static/app.js?v=0.5.0"></script>
   </body>
 </html>

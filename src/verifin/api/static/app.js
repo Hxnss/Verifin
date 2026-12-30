@@ -4,12 +4,15 @@
 
 (function () {
   const {
+    SERIES_PALETTE,
     formatCompactMoney,
     formatMetricValue,
     renderRankedBarChart,
     renderScatterMatrix,
     renderCompanyTrendChart,
     renderEvalMilestonesChart,
+    renderSectorScorecardChart,
+    renderIndexedGrowthChart,
   } = window.VeriFinCharts;
 
   const state = {
@@ -24,9 +27,13 @@
     selectedExchange: 'ALL',
     selectedSector: 'ALL',
     selectedCompany: null,
+    compareTickers: ['BBCA', 'BRIS', 'ADRO'],
+    compareMetric: 'net_income',
     selectedTraceIdx: 0,
     queryHistory: [],
     lastSql: '',
+    lastResult: null,
+    selectedPdfFile: null,
   };
 
   const ARCH_STEPS = [
@@ -56,7 +63,7 @@
         'Pertanyaan yang masuk diklasifikasikan terlebih dulu. Pertanyaan numerik dieksekusi lewat SQL read-only (memblokir DROP/DELETE dan memperbaiki error sintaks otomatis), sedangkan pertanyaan narasi diambil dari potongan dokumen di Qdrant.',
       bullets: [
         'Menghapus LIMIT 1 otomatis pada query perbandingan multi-emiten.',
-        'Menarik metadata dokumen sumber bahkan pada query agregasi/YoY.',
+        'Mendukung pertanyaan lanjutan multi-turn tanpa mengulang kode saham.',
         'Pertanyaan di luar topik laporan keuangan ditolak secara eksplisit.',
       ],
     },
@@ -65,7 +72,7 @@
       body:
         'Pertanyaan yang sama atau sangat mirip dilayani langsung dari Qdrant Semantic Cache (~13,5 ms) tanpa memanggil API LLM. Jika cache kosong, model dipilih berdasarkan kompleksitas dan otomatis berpindah Groq ↔ Gemini saat kena limit.',
       bullets: [
-        'Cache otomatis dikosongkan setiap kali ada data atau dokumen baru.',
+        'Cache otomatis dikosongkan setiap kali ada data atau dokumen PDF baru.',
         'Setiap langkah tersimpan durasinya di data/traces/traces.jsonl.',
         'Juga tersedia sebagai FastMCP server (verifin mcp) untuk client eksternal.',
       ],
@@ -109,6 +116,73 @@
     toastTimer = setTimeout(() => {
       el.classList.remove('is-visible');
     }, 3600);
+  }
+
+  function downloadFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportRowsToCsv(rows, filename) {
+    if (!rows || !rows.length) {
+      showToast('Tidak ada baris data untuk diunduh.', true);
+      return;
+    }
+    const cols = Object.keys(rows[0]);
+    const escapeCsv = (val) => {
+      const s = val === null || val === undefined ? '' : String(val);
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [
+      cols.map(escapeCsv).join(','),
+      ...rows.map((r) => cols.map((c) => escapeCsv(r[c])).join(',')),
+    ];
+    // UTF-8 BOM ensures clean column parsing in Windows Microsoft Excel
+    downloadFile(filename, `\uFEFF${lines.join('\r\n')}`, 'text/csv;charset=utf-8;');
+    showToast(`File ${filename} diunduh (${rows.length} baris).`);
+  }
+
+  function exportResearchMarkdown(question, res) {
+    const lines = [
+      `# VeriFin — Catatan Analisis`,
+      ``,
+      `- **Pertanyaan:** ${question}`,
+      `- **Jalur:** ${String(res.route_used || '').toUpperCase()}`,
+      `- **Provider:** ${res.provider || '—'}`,
+      `- **Latensi:** ${Number(res.latency_ms || 0).toFixed(1)} ms${res.cache_hit ? ' (Cache Hit)' : ''}`,
+      ``,
+      `## Jawaban`,
+      ``,
+      res.answer || '',
+    ];
+    if (res.sql_query) {
+      lines.push('', '## Query SQL (DuckDB)', '', '```sql', res.sql_query, '```');
+    }
+    if (res.citations && res.citations.length) {
+      lines.push('', '## Sumber Dokumen', '');
+      res.citations.forEach((c) => {
+        lines.push(
+          `- **${c.source_doc}** (${c.company || 'DOC'}, FY${c.fiscal_year || '—'}, hal. ${c.page_number ?? '—'}): ${
+            c.excerpt || ''
+          }`
+        );
+      });
+    }
+    const slug = question
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 36);
+    const fname = `verifin_${slug || 'analisis'}.md`;
+    downloadFile(fname, lines.join('\n'), 'text/markdown;charset=utf-8;');
+    showToast(`Diekspor ke ${fname}.`);
   }
 
   async function apiJson(url, options = {}) {
@@ -338,7 +412,7 @@
     const chipsHost = $('overview-ticker-chips');
     if (!ov.companies.length) {
       chipsHost.innerHTML =
-        '<div class="empty-state" style="width:100%">Database masih kosong. Klik "Sinkronisasi Data" untuk memuat 8 emiten BEI.</div>';
+        '<div class="empty-state" style="width:100%">Database masih kosong. Klik "Sinkronisasi Data" untuk memuat 20 emiten BEI.</div>';
     } else {
       chipsHost.innerHTML = ov.companies
         .map((co) => {
@@ -428,9 +502,17 @@
 
     try {
       const useCache = $('use-cache-toggle').checked;
+      const recentHistory = state.queryHistory
+        .slice(0, 3)
+        .reverse()
+        .map((item) => ({
+          question: item.question,
+          answer: String(item.response?.answer || '').slice(0, 400),
+        }));
+
       const res = await apiJson('/query', {
         method: 'POST',
-        body: JSON.stringify({ question: q, use_cache: useCache }),
+        body: JSON.stringify({ question: q, use_cache: useCache, history: recentHistory }),
       });
       state.queryHistory.unshift({ question: q, response: res });
       renderResearchResult(q, res);
@@ -445,6 +527,7 @@
   }
 
   function renderResearchResult(question, res) {
+    state.lastResult = { question, response: res };
     $('research-result-area').style.display = 'grid';
     $('result-question-echo').textContent = `“${question}”`;
 
@@ -468,11 +551,13 @@
     $('result-answer-body').innerHTML = renderMarkdown(res.answer);
 
     const sqlCard = $('result-sql-card');
+    const sqlCsvBtn = $('export-sql-csv-btn');
     if (res.sql_query) {
       sqlCard.style.display = 'block';
       state.lastSql = res.sql_query;
       $('result-sql-code').textContent = res.sql_query;
       const rows = res.sql_result || [];
+      if (sqlCsvBtn) sqlCsvBtn.style.display = rows.length ? 'inline-flex' : 'none';
       if (rows.length) {
         const cols = Object.keys(rows[0]);
         let tbl = '<table class="data-table"><thead><tr>';
@@ -502,6 +587,7 @@
       }
     } else {
       sqlCard.style.display = 'none';
+      if (sqlCsvBtn) sqlCsvBtn.style.display = 'none';
     }
 
     const citHost = $('result-citations');
@@ -555,11 +641,19 @@
 
   function renderQueryHistory() {
     const card = $('research-history-card');
+    const ctxBar = $('context-session-bar');
     if (!state.queryHistory.length) {
       card.style.display = 'none';
+      if (ctxBar) ctxBar.style.display = 'none';
       return;
     }
     card.style.display = 'block';
+    if (ctxBar) {
+      ctxBar.style.display = 'flex';
+      const turns = Math.min(3, state.queryHistory.length);
+      $('context-session-text').textContent =
+        `Konteks sesi aktif (${turns} giliran terakhir) — Anda bisa menanyakan lanjutan seperti "apa risiko utamanya?" tanpa mengulang nama saham.`;
+    }
     $('research-history-list').innerHTML = state.queryHistory
       .slice(0, 8)
       .map(
@@ -786,6 +880,188 @@
     renderCompanyTrendChart($('company-trend-chart'), history, { tooltipEl });
   }
 
+  function renderComparatorSection() {
+    const pickerHost = $('compare-ticker-picker');
+    const chartHost = $('indexed-growth-chart');
+    const tableHost = $('compare-health-table');
+    if (!pickerHost || !chartHost || !tableHost) return;
+
+    const allRatios = state.market ? state.market.ratios : [];
+    const availableTickers = [];
+    const seen = new Set();
+    allRatios.forEach((r) => {
+      if (!seen.has(r.company)) {
+        seen.add(r.company);
+        availableTickers.push(r.company);
+      }
+    });
+
+    if (!availableTickers.length) {
+      pickerHost.innerHTML = '';
+      chartHost.innerHTML = '<div class="empty-state">Belum ada data saham untuk dibandingkan.</div>';
+      tableHost.innerHTML = '';
+      return;
+    }
+
+    // Keep valid selected tickers; populate defaults if empty
+    state.compareTickers = state.compareTickers.filter((t) => seen.has(t));
+    if (!state.compareTickers.length) {
+      const defaults = ['BBCA', 'BRIS', 'ADRO'].filter((t) => seen.has(t));
+      state.compareTickers = defaults.length ? defaults : availableTickers.slice(0, 3);
+    }
+
+    pickerHost.innerHTML = availableTickers
+      .map((ticker) => {
+        const idx = state.compareTickers.indexOf(ticker);
+        const isSel = idx !== -1;
+        const dotStyle = isSel ? `background:${SERIES_PALETTE[idx % SERIES_PALETTE.length]};` : '';
+        return `
+          <button
+            class="compare-chip ${isSel ? 'is-selected' : ''}"
+            data-compare-ticker="${escapeHtml(ticker)}"
+            type="button"
+            aria-pressed="${isSel ? 'true' : 'false'}"
+          >
+            <span class="compare-dot" style="${dotStyle}"></span>
+            <span>${escapeHtml(ticker)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    pickerHost.querySelectorAll('[data-compare-ticker]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = btn.dataset.compareTicker;
+        const existingIdx = state.compareTickers.indexOf(t);
+        if (existingIdx !== -1) {
+          if (state.compareTickers.length <= 1) {
+            showToast('Minimal 1 saham harus dipilih.', true);
+            return;
+          }
+          state.compareTickers.splice(existingIdx, 1);
+        } else {
+          if (state.compareTickers.length >= 4) {
+            showToast('Maksimal 4 saham sekaligus agar grafik tetap mudah dibaca.', true);
+            return;
+          }
+          state.compareTickers.push(t);
+        }
+        renderComparatorSection();
+      });
+    });
+
+    renderIndexedGrowthChart(chartHost, allRatios, state.compareTickers, {
+      metricKey: state.compareMetric,
+      tooltipEl,
+    });
+
+    // Build side-by-side 4-metric beginner health scorecard for selected year (or latest per ticker)
+    const snapshots = state.compareTickers
+      .map((ticker, idx) => {
+        const coRows = allRatios
+          .filter((r) => r.company === ticker)
+          .sort((a, b) => Number(b.fiscal_year) - Number(a.fiscal_year));
+        const row =
+          coRows.find((r) => Number(r.fiscal_year) === Number(state.selectedYear)) || coRows[0];
+        return row ? { ...row, color: SERIES_PALETTE[idx % SERIES_PALETTE.length] } : null;
+      })
+      .filter(Boolean);
+
+    if (!snapshots.length) {
+      tableHost.innerHTML = '<div class="empty-state">Tidak ada rasio untuk saham terpilih.</div>';
+      return;
+    }
+
+    const metricSpecs = [
+      {
+        key: 'net_profit_margin_pct',
+        label: 'Net Margin',
+        gloss: 'Sisa laba dari tiap 100 omzet',
+        higherBetter: true,
+      },
+      {
+        key: 'roe_pct',
+        label: 'ROE',
+        gloss: 'Untung dari tiap 100 modal sendiri',
+        higherBetter: true,
+      },
+      {
+        key: 'debt_to_equity_ratio',
+        label: 'Utang / Modal (DER)',
+        gloss: 'Rasio utang terhadap ekuitas',
+        higherBetter: false,
+      },
+      {
+        key: 'net_income_yoy_growth_pct',
+        label: 'Pertumbuhan Laba YoY',
+        gloss: 'Perubahan laba vs tahun lalu',
+        higherBetter: true,
+      },
+      {
+        key: 'net_income',
+        label: 'Laba Bersih Aktual',
+        gloss: 'Nominal laba tahun terpilih',
+        higherBetter: null,
+      },
+    ];
+
+    let html = `
+      <table class="data-table compare-table">
+        <thead>
+          <tr>
+            <th>Indikator (FY${escapeHtml(state.selectedYear || snapshots[0].fiscal_year)})</th>
+            ${snapshots
+              .map(
+                (s) => `
+                  <th class="num">
+                    <span class="legend-dot" style="background:${s.color};margin-right:4px;"></span>
+                    <span class="mono" style="color:var(--ink-primary);">${escapeHtml(s.company)}</span>
+                  </th>
+                `
+              )
+              .join('')}
+          </tr>
+        </thead>
+        <tbody>
+    `;
+
+    metricSpecs.forEach((m) => {
+      const nums = snapshots
+        .map((s) => (s[m.key] === null || s[m.key] === undefined ? null : Number(s[m.key])))
+        .filter((v) => v !== null && !Number.isNaN(v));
+      const bestVal =
+        m.higherBetter === null || nums.length < 2
+          ? null
+          : m.higherBetter
+          ? Math.max(...nums)
+          : Math.min(...nums);
+
+      html += `
+        <tr>
+          <td>
+            <strong>${escapeHtml(m.label)}</strong>
+            <span class="metric-gloss">${escapeHtml(m.gloss)}</span>
+          </td>
+          ${snapshots
+            .map((s) => {
+              const raw = s[m.key];
+              const num = raw === null || raw === undefined ? null : Number(raw);
+              const isBest = bestVal !== null && num !== null && num === bestVal;
+              const isNegYoy = m.key === 'net_income_yoy_growth_pct' && num !== null && num < 0;
+              const cls = isNegYoy ? 'val-neg' : isBest ? 'val-pos' : '';
+              return `<td class="num mono ${cls}">${escapeHtml(
+                formatMetricValue(raw, m.key, s.currency)
+              )}</td>`;
+            })
+            .join('')}
+        </tr>
+      `;
+    });
+
+    html += '</tbody></table>';
+    tableHost.innerHTML = html;
+  }
+
   function renderMarketView() {
     if (!state.market) return;
     const rows = getFilteredMarketRows();
@@ -798,6 +1074,7 @@
         : 'Klik baris emiten untuk melihat detail multi-tahun di bawah.';
 
     renderAutoInsights(rows);
+    renderComparatorSection();
 
     const onSelectCompany = (ticker) => {
       state.selectedCompany = ticker;
@@ -816,6 +1093,26 @@
       onSelectCompany,
       selectedCompany: state.selectedCompany,
     });
+
+    const secRows = (state.market.sectors || []).filter((s) => {
+      if (state.selectedYear && Number(s.fiscal_year) !== Number(state.selectedYear)) return false;
+      if (state.selectedExchange === 'IDX' && s.exchange !== 'IDX') return false;
+      if (state.selectedExchange === 'US' && s.exchange === 'IDX') return false;
+      return true;
+    });
+
+    const sectorChartHost = $('sector-scorecard-chart');
+    if (sectorChartHost) {
+      renderSectorScorecardChart(sectorChartHost, secRows, {
+        tooltipEl,
+        selectedSector: state.selectedSector,
+        onSelectSector: (sector) => {
+          state.selectedSector = state.selectedSector === sector ? 'ALL' : sector;
+          $('filter-sector').value = state.selectedSector;
+          renderMarketView();
+        },
+      });
+    }
 
     renderCompanyDeepDive();
 
@@ -867,13 +1164,6 @@
         });
       });
     }
-
-    const secRows = (state.market.sectors || []).filter((s) => {
-      if (state.selectedYear && Number(s.fiscal_year) !== Number(state.selectedYear)) return false;
-      if (state.selectedExchange === 'IDX' && s.exchange !== 'IDX') return false;
-      if (state.selectedExchange === 'US' && s.exchange === 'IDX') return false;
-      return true;
-    });
 
     const secHost = $('market-sectors-table');
     if (!secRows.length) {
@@ -1187,6 +1477,27 @@
     }
   }
 
+  function handlePdfFileSelect(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      showToast('Hanya file .pdf yang didukung.', true);
+      return;
+    }
+    state.selectedPdfFile = file;
+    const sizeKb = (file.size / 1024).toFixed(1);
+    $('pdf-dropzone-title').textContent = `File siap diunggah: ${file.name}`;
+    $('pdf-dropzone-sub').textContent = `Ukuran ${sizeKb} KB · Klik lagi jika ingin mengganti file.`;
+    // Guess ticker from filename prefix (e.g. BBCA_Annual_Report_2024.pdf)
+    const match = file.name.match(/^([A-Za-z]{2,5})[_\-\s]/);
+    if (match && $('pdf-company-input').value.trim().toUpperCase() === 'GENERAL') {
+      $('pdf-company-input').value = match[1].toUpperCase();
+    }
+    const yrMatch = file.name.match(/(20[12]\d)/);
+    if (yrMatch) {
+      $('pdf-year-input').value = yrMatch[1];
+    }
+  }
+
   function bindEvents() {
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -1223,6 +1534,66 @@
       }
     });
 
+    const jumpUploadBtn = $('btn-jump-upload-pdf');
+    if (jumpUploadBtn) {
+      jumpUploadBtn.addEventListener('click', () => {
+        switchView('pipeline');
+        setTimeout(() => {
+          const card = $('pdf-upload-card');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+      });
+    }
+
+    const resetSessionBtn = $('btn-reset-session');
+    if (resetSessionBtn) {
+      resetSessionBtn.addEventListener('click', () => {
+        state.queryHistory = [];
+        renderQueryHistory();
+        showToast('Konteks percakapan sesi direset.');
+      });
+    }
+
+    const exportMdBtn = $('export-md-btn');
+    if (exportMdBtn) {
+      exportMdBtn.addEventListener('click', () => {
+        if (!state.lastResult) {
+          showToast('Belum ada jawaban untuk diekspor.', true);
+          return;
+        }
+        exportResearchMarkdown(state.lastResult.question, state.lastResult.response);
+      });
+    }
+
+    const exportSqlCsvBtn = $('export-sql-csv-btn');
+    if (exportSqlCsvBtn) {
+      exportSqlCsvBtn.addEventListener('click', () => {
+        const rows = state.lastResult?.response?.sql_result || [];
+        exportRowsToCsv(rows, 'verifin_sql_result.csv');
+      });
+    }
+
+    const exportMarketCsvBtn = $('export-market-csv-btn');
+    if (exportMarketCsvBtn) {
+      exportMarketCsvBtn.addEventListener('click', () => {
+        const rows = getFilteredMarketRows().map((r) => ({
+          company: r.company,
+          company_name: r.company_name,
+          exchange: r.exchange,
+          sector: r.sector,
+          fiscal_year: r.fiscal_year,
+          currency: r.currency,
+          revenue: r.revenue,
+          net_income: r.net_income,
+          net_profit_margin_pct: r.net_profit_margin_pct,
+          roe_pct: r.roe_pct,
+          debt_to_equity_ratio: r.debt_to_equity_ratio,
+          net_income_yoy_growth_pct: r.net_income_yoy_growth_pct,
+        }));
+        exportRowsToCsv(rows, `verifin_market_fy${state.selectedYear || 'all'}.csv`);
+      });
+    }
+
     $('filter-year').addEventListener('change', (e) => {
       state.selectedYear = Number(e.target.value);
       renderMarketView();
@@ -1235,21 +1606,136 @@
       state.selectedSector = e.target.value;
       renderMarketView();
     });
-    document.querySelectorAll('.metric-tab-btn').forEach((btn) => {
+    document.querySelectorAll('#metric-tabs .metric-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.selectedMetric = btn.dataset.metric;
-        document.querySelectorAll('.metric-tab-btn').forEach((b) => {
+        document.querySelectorAll('#metric-tabs .metric-tab-btn').forEach((b) => {
           b.classList.toggle('is-active', b === btn);
         });
         renderMarketView();
       });
     });
+    document.querySelectorAll('#compare-metric-tabs .metric-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.compareMetric = btn.dataset.compareMetric;
+        document.querySelectorAll('#compare-metric-tabs .metric-tab-btn').forEach((b) => {
+          b.classList.toggle('is-active', b === btn);
+        });
+        renderComparatorSection();
+      });
+    });
+    const compareAskBtn = $('btn-compare-ask-ai');
+    if (compareAskBtn) {
+      compareAskBtn.addEventListener('click', () => {
+        const list = state.compareTickers.length ? state.compareTickers : ['BBCA', 'BRIS', 'ADRO'];
+        const q = `Bandingkan kinerja keuangan ${list.join(
+          ', '
+        )} (pertumbuhan laba, Net Margin, ROE, dan risiko utamanya) pada ${state.selectedYear || 2024}, lalu simpulkan keunggulan masing-masing.`;
+        switchView('research');
+        runResearchQuery(q);
+      });
+    }
     $('deepdive-ask-ai-btn').addEventListener('click', () => {
       const ticker = state.selectedCompany || 'BBCA';
       const q = `Analisis kinerja keuangan ${ticker} (revenue, laba bersih, ROE, margin) dan faktor pendorong atau risiko utamanya.`;
       switchView('research');
       runResearchQuery(q);
     });
+
+    // PDF Drag-and-Drop Upload
+    const dropzone = $('pdf-dropzone');
+    const fileInput = $('pdf-file-input');
+    const pdfForm = $('pdf-upload-form');
+    if (dropzone && fileInput && pdfForm) {
+      dropzone.addEventListener('click', () => fileInput.click());
+      dropzone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        handlePdfFileSelect(file);
+      });
+      ['dragenter', 'dragover'].forEach((ev) => {
+        dropzone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dropzone.classList.add('is-dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach((ev) => {
+        dropzone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('is-dragover');
+        });
+      });
+      dropzone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        handlePdfFileSelect(file);
+      });
+
+      pdfForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.selectedPdfFile) {
+          showToast('Pilih atau tarik file PDF terlebih dahulu.', true);
+          return;
+        }
+        const uploadBtn = $('pdf-upload-btn');
+        const statusEl = $('pdf-upload-status');
+        const origLabel = uploadBtn.textContent;
+        uploadBtn.disabled = true;
+        uploadBtn.innerHTML = '<span class="spinner-inline"></span> Mengindeks...';
+        statusEl.style.display = 'none';
+
+        try {
+          const fd = new FormData();
+          fd.append('file', state.selectedPdfFile);
+          fd.append('company', ($('pdf-company-input').value || 'GENERAL').trim().toUpperCase());
+          fd.append('fiscal_year', String(Number($('pdf-year-input').value) || 2024));
+          fd.append('section', $('pdf-category-select').value || 'annual_report');
+
+          const resp = await fetch('/api/upload-pdf', { method: 'POST', body: fd });
+          const text = await resp.text();
+          let data = {};
+          try {
+            data = text ? JSON.parse(text) : {};
+          } catch {
+            data = { detail: text };
+          }
+          if (!resp.ok) {
+            throw new Error(data.detail || `HTTP ${resp.status}`);
+          }
+
+          statusEl.style.display = 'block';
+          const hashPrefix = String(data.sha256 || '').slice(0, 12);
+          if (data.status === 'skipped') {
+            statusEl.className = 'pdf-status-banner warn';
+            statusEl.textContent = `${data.filename} sudah pernah diindeks sebelumnya (SHA-256 ${hashPrefix}...) — dilewati otomatis.`;
+            showToast('File PDF identik sudah ada di indeks (idempoten).');
+          } else {
+            statusEl.className = 'pdf-status-banner ok';
+            statusEl.textContent = `${data.filename} (${data.company}, FY${data.fiscal_year}) berhasil diindeks: ${data.chunks_upserted} chunk masuk Qdrant (SHA-256 ${hashPrefix}...).`;
+            showToast(`PDF berhasil diindeks (${data.chunks_upserted} chunk).`);
+          }
+          state.selectedPdfFile = null;
+          fileInput.value = '';
+          $('pdf-dropzone-title').textContent =
+            'Tarik & lepas file PDF di sini, atau klik untuk memilih file';
+          $('pdf-dropzone-sub').innerHTML =
+            'Hanya format <code>.pdf</code> · Duplikat dengan isi identik dilewati otomatis';
+          await loadAllData();
+        } catch (err) {
+          statusEl.style.display = 'block';
+          statusEl.className = 'pdf-status-banner err';
+          statusEl.textContent = `Gagal mengindeks PDF: ${err.message}`;
+          showToast(`Upload gagal: ${err.message}`, true);
+        } finally {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = origLabel;
+        }
+      });
+    }
 
     $('overview-seed-btn').addEventListener('click', () => triggerPipelineRun($('overview-seed-btn')));
     const batchSecBtn = $('btn-ingest-sec-batch');

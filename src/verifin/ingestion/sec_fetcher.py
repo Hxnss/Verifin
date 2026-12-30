@@ -334,3 +334,281 @@ def fetch_sec_financial_metrics(
         company_name=company_name,
         years=years,
     )
+
+
+def get_global_sec_narratives() -> list:
+    """Return 20 curated 10-K FY2024 strategy & risk narratives for top 10 global SEC stocks."""
+    from verifin.schemas import NarrativeChunk
+
+    return [
+        # --- AAPL ---
+        NarrativeChunk(
+            chunk_id="aapl-2024-strategy-1",
+            company="AAPL",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=21,
+            source_doc="AAPL_10K_FY2024.pdf",
+            text=(
+                "Apple Inc. (AAPL) expanded high-margin Services revenue (App Store, iCloud, "
+                "Apple Pay, Apple TV+) to record levels while introducing Apple Intelligence "
+                "on-device generative AI across iPhone, iPad, and Mac powered by custom Apple Silicon."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="aapl-2024-risk-1",
+            company="AAPL",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=12,
+            source_doc="AAPL_10K_FY2024.pdf",
+            text=(
+                "AAPL highlighted supply chain concentration in Asia, antitrust and App Store "
+                "regulatory scrutiny in the EU (DMA) and US, and smartphone competition in Greater "
+                "China as key risk factors in its FY2024 Form 10-K."
+            ),
+        ),
+        # --- MSFT ---
+        NarrativeChunk(
+            chunk_id="msft-2024-strategy-1",
+            company="MSFT",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=14,
+            source_doc="MSFT_10K_FY2024.pdf",
+            text=(
+                "Microsoft (MSFT) accelerated Intelligent Cloud growth led by Azure AI services "
+                "and Microsoft 365 Copilot enterprise adoption, scaling global AI datacenter "
+                "capacity and deepening its strategic infrastructure partnership with OpenAI."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="msft-2024-risk-1",
+            company="MSFT",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=26,
+            source_doc="MSFT_10K_FY2024.pdf",
+            text=(
+                "MSFT cited surging AI capital expenditure depreciation, cloud hyperscaler "
+                "competition from AWS and Google Cloud, cybersecurity threats, and AI copyright "
+                "or antitrust regulation as primary risk factors."
+            ),
+        ),
+        # --- NVDA ---
+        NarrativeChunk(
+            chunk_id="nvda-2024-strategy-1",
+            company="NVDA",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=10,
+            source_doc="NVDA_10K_FY2024.pdf",
+            text=(
+                "NVIDIA (NVDA) drove explosive Data Center growth through Hopper and Blackwell "
+                "AI GPU platforms, InfiniBand/Spectrum-X networking, and its CUDA full-stack "
+                "accelerated computing software ecosystem adopted across hyperscalers and sovereign AI."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="nvda-2024-risk-1",
+            company="NVDA",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=19,
+            source_doc="NVDA_10K_FY2024.pdf",
+            text=(
+                "NVDA noted US export control restrictions on advanced AI chips to China, heavy "
+                "customer concentration among a few cloud hyperscalers, custom ASIC competition, "
+                "and TSMC advanced packaging supply constraints as primary risks."
+            ),
+        ),
+        # --- GOOGL ---
+        NarrativeChunk(
+            chunk_id="googl-2024-strategy-1",
+            company="GOOGL",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=9,
+            source_doc="GOOGL_10K_FY2024.pdf",
+            text=(
+                "Alphabet (GOOGL) integrated Gemini models across Search AI Overviews, YouTube, "
+                "Android, and Google Cloud Platform while expanding custom TPU AI infrastructure "
+                "and scaling autonomous mobility via Waymo."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="googl-2024-risk-1",
+            company="GOOGL",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=17,
+            source_doc="GOOGL_10K_FY2024.pdf",
+            text=(
+                "GOOGL flagged US DOJ antitrust litigation targeting Search and ad-tech, rising "
+                "AI compute capex, and generative AI disruption to traditional search advertising "
+                "as key strategic risks."
+            ),
+        ),
+        # --- AMZN ---
+        NarrativeChunk(
+            chunk_id="amzn-2024-strategy-1",
+            company="AMZN",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=8,
+            source_doc="AMZN_10K_FY2024.pdf",
+            text=(
+                "Amazon (AMZN) expanded AWS cloud margins alongside Bedrock generative AI and "
+                "custom Trainium/Inferentia chips, regionalized fulfillment networks to cut "
+                "delivery costs, and scaled high-margin Prime Video and retail advertising."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="amzn-2024-risk-1",
+            company="AMZN",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=15,
+            source_doc="AMZN_10K_FY2024.pdf",
+            text=(
+                "AMZN highlighted intense e-commerce price competition, multi-billion-dollar "
+                "AWS AI infrastructure capital spending, FTC antitrust litigation, and global "
+                "logistics/labor inflation as key risk factors."
+            ),
+        ),
+        # --- META ---
+        NarrativeChunk(
+            chunk_id="meta-2024-strategy-1",
+            company="META",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=11,
+            source_doc="META_10K_FY2024.pdf",
+            text=(
+                "Meta Platforms (META) boosted ad targeting and Reels engagement via AI "
+                "recommendation engines, open-sourced Llama frontier models to expand Meta AI "
+                "across WhatsApp/Instagram, and grew Ray-Ban Meta smart glasses adoption."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="meta-2024-risk-1",
+            company="META",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=22,
+            source_doc="META_10K_FY2024.pdf",
+            text=(
+                "META cited sustained Reality Labs operating losses, heavy AI GPU capex, EU/US "
+                "privacy and youth-safety regulations, and reliance on advertising cyclicality "
+                "as major risk factors."
+            ),
+        ),
+        # --- TSLA ---
+        NarrativeChunk(
+            chunk_id="tsla-2024-strategy-1",
+            company="TSLA",
+            fiscal_year=2024,
+            section="strategy_and_ai",
+            page_number=13,
+            source_doc="TSLA_10K_FY2024.pdf",
+            text=(
+                "Tesla (TSLA) prioritized Full Self-Driving (FSD) neural-net autonomy, Cybercab "
+                "robotaxi development, Megapack utility energy storage expansion, and Optimus "
+                "humanoid robotics alongside global EV manufacturing cost reduction."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="tsla-2024-risk-1",
+            company="TSLA",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=24,
+            source_doc="TSLA_10K_FY2024.pdf",
+            text=(
+                "TSLA identified EV price competition compressing automotive gross margins, "
+                "regulatory approval timelines for autonomous robotaxis, EV subsidy phaseouts, "
+                "and battery raw-material supply risks."
+            ),
+        ),
+        # --- JPM ---
+        NarrativeChunk(
+            chunk_id="jpm-2024-strategy-1",
+            company="JPM",
+            fiscal_year=2024,
+            section="strategy_and_digital",
+            page_number=16,
+            source_doc="JPM_10K_FY2024.pdf",
+            text=(
+                "JPMorgan Chase (JPM) maintained fortress balance-sheet CET1 capital ratios, "
+                "invested over USD 17B annually in cloud and generative AI automation across "
+                "payments and wealth management, and integrated First Republic affluent clients."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="jpm-2024-risk-1",
+            company="JPM",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=31,
+            source_doc="JPM_10K_FY2024.pdf",
+            text=(
+                "JPM flagged Federal Reserve rate-cut sensitivity on net interest income (NII), "
+                "commercial real estate (CRE) credit exposure, Basel III Endgame capital rules, "
+                "and geopolitical market volatility as key risk factors."
+            ),
+        ),
+        # --- V ---
+        NarrativeChunk(
+            chunk_id="v-2024-strategy-1",
+            company="V",
+            fiscal_year=2024,
+            section="strategy_and_digital",
+            page_number=14,
+            source_doc="V_10K_FY2024.pdf",
+            text=(
+                "Visa Inc. (V) scaled cross-border payment volume, Visa Direct real-time money "
+                "movement, tokenization, and AI-powered fraud & value-added risk services across "
+                "over 200 countries while sustaining 50%+ net profit margins."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="v-2024-risk-1",
+            company="V",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=23,
+            source_doc="V_10K_FY2024.pdf",
+            text=(
+                "Visa highlighted US DOJ debit antitrust lawsuits, interchange fee regulation, "
+                "alternative account-to-account (A2A) real-time payment rails, and cross-border "
+                "travel cyclicality as primary risks."
+            ),
+        ),
+        # --- JNJ ---
+        NarrativeChunk(
+            chunk_id="jnj-2024-strategy-1",
+            company="JNJ",
+            fiscal_year=2024,
+            section="strategy_and_digital",
+            page_number=15,
+            source_doc="JNJ_10K_FY2024.pdf",
+            text=(
+                "Johnson & Johnson (JNJ) refocused after the Kenvue spin-off into Innovative "
+                "Medicine (oncology, immunology) and MedTech (Shockwave Medical, Abiomed "
+                "cardiovascular devices, robotic surgery) to drive higher-growth margins."
+            ),
+        ),
+        NarrativeChunk(
+            chunk_id="jnj-2024-risk-1",
+            company="JNJ",
+            fiscal_year=2024,
+            section="risk_factors",
+            page_number=29,
+            source_doc="JNJ_10K_FY2024.pdf",
+            text=(
+                "JNJ cited patent-cliff biosimilar competition (notably Stelara), ongoing talc "
+                "product litigation settlements, and US Inflation Reduction Act drug pricing "
+                "negotiations as primary risk factors."
+            ),
+        ),
+    ]
