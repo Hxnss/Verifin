@@ -8,6 +8,7 @@ on:
 
 jobs:
   lint-and-test:
+    name: Ruff Lint & Pytest (19 Tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,5 +27,46 @@ jobs:
       - name: Lint with Ruff
         run: .venv/bin/ruff check src tests evals ui
 
-      - name: Run Unit Tests
+      - name: Run Unit & Integration Tests
         run: .venv/bin/pytest -v
+
+  dbt-medallion-tests:
+    name: dbt Medallion & Accounting Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install core & dbt-duckdb
+        run: |
+          uv venv
+          uv pip install --python .venv/bin/python -e "." dbt-core dbt-duckdb
+
+      - name: Seed DuckDB Bronze Warehouse (8 Multi-Sector IDX Stocks)
+        run: |
+          .venv/bin/python - <<'EOF'
+          from verifin.config import settings
+          from verifin.ingestion.sample_seed import get_sample_companies, get_sample_metrics
+          from verifin.storage.warehouse import FinancialWarehouse
+
+          settings.ensure_dirs()
+          wh = FinancialWarehouse()
+          wh.upsert_companies(get_sample_companies())
+          wh.upsert_metrics(get_sample_metrics())
+          wh.close()
+          EOF
+
+      - name: Run dbt Medallion (Silver -> Gold) & 18 Accounting Tests
+        run: |
+          cp dbt_verifin/profiles.yml.example dbt_verifin/profiles.yml
+          cd dbt_verifin
+          ../.venv/bin/dbt run --profiles-dir .
+          ../.venv/bin/dbt test --profiles-dir .
+
+      - name: Run VeriFin Data Quality Gate (5/5 Contracts)
+        run: .venv/bin/verifin quality-check

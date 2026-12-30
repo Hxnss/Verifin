@@ -89,7 +89,7 @@ flowchart TD
 | `src/verifin/agent/orchestrator.py` | `VeriFinAgent`: Cache, Router, Self-Healing Text-to-SQL, Multi-Company Guardrail, Provenance Fallback, Hybrid RAG, Tracing, & Abstention. |
 | `src/verifin/pipelines/` & `dbt_verifin/` | `manifest.py` (SHA-256 deduplication), `quality_gate.py` (validasi akuntansi `Assets = Liabilities + Equity`), `runner.py`, `assets.py` (Dagster Lineage), dan `dbt_verifin/` (Silver → Gold `mart_financial_ratios` & `mart_sector_benchmarks`). |
 | `src/verifin/api/main.py`, `cli.py`, & `ui/app.py` | FastAPI REST endpoints (`/query`, `/traces`, `/quality-check`, `/pipeline/run`, `/cache/*`), CLI `verifin`, dan 4-tab Streamlit Demo Dashboard. |
-| `evals/` & `tests/` | `golden_dataset.json` (18 soal multi-sektor) + Cold vs Warm benchmark runner + 18 unit test offline + GitHub Actions CI. |
+| `evals/` & `tests/` | `golden_dataset.json` (18 soal multi-sektor) + Cold vs Warm benchmark runner + 19 unit test offline + dual-job GitHub Actions CI (Pytest + dbt tests). |
 
 ---
 
@@ -114,8 +114,9 @@ flowchart TD
 
 ---
 
-## 7. Status Penyelesaian (3-Week End-to-End Blueprint Complete)
+## 7. Status Penyelesaian (4-Phase End-to-End Blueprint Complete)
 
 1. **Fase 1 (Core AI) — Selesai:** Dual-path DuckDB + Qdrant, Hybrid Router, Self-Healing SQL, Deterministic Provenance, Abstention, FastAPI & CLI.
-2. **Fase 2 (Production AI) — Selesai:** Golden Eval 100% (diperluas ke 18 soal multi-sektor), Semantic Cache (~10–14 ms), Model Routing & Auto-Failover, Step Tracing (`traces.jsonl` + Langfuse), MCP Server (`FastMCP`), dan 4-Tab Streamlit Dashboard.
-3. **Fase 3 (Data Engineering) — Selesai:** Star Schema (8 emiten blue-chip BEI lintas 5 sektor + 12 saham global SEC EDGAR), `dbt-core` Medallion (`mart_financial_ratios` & `mart_sector_benchmarks`), 3 Custom Accounting SQL Tests, SHA-256 Idempotent Manifest, Data Quality Gate sebelum Qdrant sync, dan Dagster Asset Lineage.
+2. **Fase 2 (Production AI) — Selesai:** Golden Eval 100% (diperluas ke 18 soal multi-sektor), Semantic Cache (~11.5 ms avg / 13.5 ms p95), Model Routing & Auto-Failover, Step Tracing (`traces.jsonl` + Langfuse), MCP Server (`FastMCP`), dan 4-Tab Streamlit Dashboard.
+3. **Fase 3 (Data Engineering) — Selesai:** Star Schema (8 emiten blue-chip BEI lintas 5 sektor + 12 saham global SEC EDGAR), `dbt-core` Medallion (`mart_financial_ratios` & `mart_sector_benchmarks`, 18/18 tests), SHA-256 Idempotent Manifest, Data Quality Gate (sukses menangkap & memperbaiki 11 bug neraca komparatif SEC XBRL di PR #6), dan Dagster Asset Lineage.
+4. **Fase 4 (Portfolio Packaging & Career Kit) — Selesai:** README portfolio-ready dengan badge CI & war story, dual-job CI (`pytest` + `dbt test` + `quality-check`), serta paket siap lamar di [docs/PORTFOLIO_KIT.md](PORTFOLIO_KIT.md) (CV bullets ATS, LinkedIn post ID/EN, skrip demo 90 detik, interview cheat-sheet, & template freelance).
